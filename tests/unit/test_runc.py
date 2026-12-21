@@ -8,6 +8,9 @@ from unittest.mock import Mock, patch, mock_open
 from udocker.config import Config
 from udocker.engine.runc import RuncEngine
 import collections
+import shutil
+import socket
+import tempfile
 
 collections.Callable = collections.abc.Callable
 BUILTINS = "builtins"
@@ -19,6 +22,8 @@ class RuncEngineTestCase(TestCase):
 
     def setUp(self):
         Config().getconf()
+        self.specdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.specdir, True)
         Config().conf['hostauth_list'] = ("/etc/passwd", "/etc/group")
         Config().conf['cmd'] = "/bin/bash"
         Config().conf['cpu_affinity_exec_tools'] = \
@@ -532,7 +537,7 @@ class RuncEngineTestCase(TestCase):
         rcex.opt['netcoop'] = False
         rcex.opt['portsmap'] = True
         rcex._run_invalid_options()
-        self.assertTrue(mock_msg.called)
+        self.assertFalse(mock_msg.called)
 
     @patch.object(RuncEngine, '_create_mountpoint')
     @patch('udocker.engine.runc.stat')
@@ -574,7 +579,6 @@ class RuncEngineTestCase(TestCase):
         self.assertTrue(rcex._filebind.add_file.called)
 
     @patch('udocker.engine.runc.FileBind')
-    @patch('udocker.engine.runc.Unique')
     @patch.object(RuncEngine, '_set_id_mappings')
     @patch.object(RuncEngine, '_del_namespace_spec')
     @patch.object(RuncEngine, '_del_mount_spec')
@@ -604,7 +608,7 @@ class RuncEngineTestCase(TestCase):
                     mock_run_banner, mock_del_mount_spec, mock_inv_opt,
                     mock_pty, mock_nopty, mock_delmnt, mock_delns,
                     mock_setid,
-                    mock_unique, mock_fbind):
+                    mock_fbind):
         """Test17 RuncEngine().run()."""
         mock_run_init.return_value = False
         mock_delmnt.return_value = None
@@ -652,7 +656,6 @@ class RuncEngineTestCase(TestCase):
         mock_modms.return_value = None
         mock_prooto.return_value = None
         mock_savespec.return_value = None
-        mock_unique.return_value.uuid.return_value = "EXECUTION_ID"
         mock_run_banner.return_value = None
         mock_pty.return_value = 0
         mock_nopty.return_value = 0
@@ -682,6 +685,166 @@ class RuncEngineTestCase(TestCase):
     # def test_19_run_nopty(self):
     #     """Test19 RuncEngine().run_nopty()."""
     #     pass
+
+    @patch('udocker.engine.runc.os.path.realpath')
+    @patch('udocker.engine.runc.platform.node')
+    def test_20_readonly_spec(self, mock_node, mock_realpath):
+        """Test20 --read-only and --security-opt reach the OCI spec"""
+        mock_realpath.return_value = "/c/ROOT"
+        mock_node.return_value = "node"
+        for readonly in (False, True):
+            for nonewprivs in (False, True):
+                rcex = RuncEngine(self.local, self.xmode)
+                rcex.opt = {"cwd": "", "env": [], "cmd": ["sh"],
+                            "hostname": "", "readonly": readonly,
+                            "nonewprivs": nonewprivs}
+                rcex._container_specjson = {
+                    "root": {}, "process": {},
+                    "linux": {"uidMappings": {}, "gidMappings": {}}}
+                json_obj = rcex._set_spec()
+                self.assertEqual(json_obj["root"]["readonly"], readonly)
+                self.assertEqual(json_obj["process"]["noNewPrivileges"],
+                                 nonewprivs)
+
+    def test_22_cap_drop_spec(self):
+        """Test22 --cap-drop removes capabilities from the OCI spec"""
+        Config.conf['runc_capabilities'] = ["CAP_KILL", "CAP_CHOWN",
+                                            "CAP_NET_RAW"]
+        rcex = RuncEngine(self.local, self.xmode)
+        rcex.opt = {"capdrop": ["CAP_CHOWN"]}
+        rcex._container_specjson = {
+            "process": {"capabilities": {"bounding": []}}}
+        rcex._add_capabilities_spec()
+        capabilities = rcex._container_specjson["process"]["capabilities"]
+        for name in ("ambient", "bounding", "effective", "inheritable",
+                     "permitted"):
+            self.assertEqual(capabilities[name],
+                             ["CAP_KILL", "CAP_NET_RAW"])
+
+        rcex = RuncEngine(self.local, self.xmode)
+        rcex.opt = {"capdrop": ["ALL"]}
+        rcex._container_specjson = {
+            "process": {"capabilities": {"bounding": []}}}
+        rcex._add_capabilities_spec()
+        capabilities = rcex._container_specjson["process"]["capabilities"]
+        self.assertEqual(capabilities["bounding"], [])
+        self.assertEqual(capabilities["ambient"], [])
+
+    def test_24_uts_namespace(self):
+        """Test24 --uts=host drops the UTS namespace and binds the file"""
+        def engine(uts="private", hostname="webhost"):
+            rcex = RuncEngine(self.local, self.xmode)
+            rcex._container_specdir = self.specdir
+            rcex.opt = {"ipc": "", "pid": "", "uts": uts}
+            rcex._container_specjson = {
+                "hostname": hostname,
+                "linux": {"namespaces": [{"type": "uts"}]},
+                "mounts": []}
+            return rcex
+
+        rcex = engine("host")
+        rcex._apply_namespace_options()
+        spec = rcex._container_specjson
+        self.assertEqual(spec["hostname"], "")
+        self.assertEqual(spec["linux"]["namespaces"], [])
+        source = spec["mounts"][0]["source"]
+        self.assertTrue(source.startswith(self.specdir))
+        self.assertEqual(spec["mounts"][0]["destination"], "/etc/hostname")
+        with open(source) as filep:
+            self.assertEqual(filep.read(), socket.gethostname() + "\n")
+
+        rcex = engine("private")
+        rcex._apply_namespace_options()
+        spec = rcex._container_specjson
+        self.assertEqual(spec["hostname"], "webhost")
+        self.assertEqual([item["type"] for item in
+                          spec["linux"]["namespaces"]], ["uts"])
+        self.assertEqual(spec["mounts"], [])
+
+    def test_23_namespace_options(self):
+        """Test23 --ipc/--pid change the OCI namespaces and mounts"""
+        def engine(ipc="", pid=""):
+            rcex = RuncEngine(self.local, self.xmode)
+            rcex.opt = {"ipc": ipc, "pid": pid}
+            rcex._container_specjson = {
+                "linux": {"namespaces": [{"type": "pid"}, {"type": "ipc"},
+                                          {"type": "uts"}]},
+                "mounts": [
+                    {"source": "proc", "destination": "/proc"},
+                    {"source": "shm", "destination": "/dev/shm"},
+                    {"source": "mqueue", "destination": "/dev/mqueue"},
+                ]}
+            return rcex
+
+        rcex = engine()
+        rcex._apply_namespace_options()
+        self.assertEqual(
+            [item["type"] for item in
+             rcex._container_specjson["linux"]["namespaces"]],
+            ["pid", "ipc", "uts"])
+        self.assertEqual(len(rcex._container_specjson["mounts"]), 3)
+
+        rcex = engine("host", "host")
+        rcex._apply_namespace_options()
+        self.assertEqual(
+            [item["type"] for item in
+             rcex._container_specjson["linux"]["namespaces"]],
+            ["uts"])
+        mounts = {item["destination"]: item["source"]
+                  for item in rcex._container_specjson["mounts"]}
+        self.assertEqual(mounts["/proc"], "/proc")
+        self.assertEqual(mounts["/dev/shm"], "/dev/shm")
+        self.assertNotIn("/dev/mqueue", mounts)
+
+        rcex = engine("none", "")
+        rcex._apply_namespace_options()
+        self.assertEqual(
+            [item["type"] for item in
+             rcex._container_specjson["linux"]["namespaces"]],
+            ["pid", "ipc", "uts"])
+        mounts = {item["destination"]: item["source"]
+                  for item in rcex._container_specjson["mounts"]}
+        self.assertNotIn("/dev/shm", mounts)
+        self.assertIn("/dev/mqueue", mounts)
+
+    def test_25_shm_size(self):
+        """Test25 --shm-size sets the /dev/shm tmpfs size, 2g by default"""
+        def engine(size):
+            rcex = RuncEngine(self.local, self.xmode)
+            rcex.opt = {"shmsize": size}
+            rcex._container_specjson = {"mounts": [
+                {"source": "shm", "destination": "/dev/shm"}]}
+            rcex._set_shm_size()
+            return rcex._container_specjson["mounts"][0].get("options")
+
+        self.assertEqual(engine(0), ["size=2147483648"])
+        self.assertEqual(engine(67108864), ["size=67108864"])
+
+    @patch('udocker.engine.runc.FileUtil')
+    @patch('udocker.engine.runc.PRootEngine')
+    @patch('udocker.engine.runc.FileBind')
+    def test_21_proot_tmp_readonly(self, mock_fbind, mock_proot, mock_futil):
+        """Test21 proot gets a writable temp dir when the rootfs is ro"""
+        self.xmode.get_mode.return_value = "R2"
+        mock_proot.return_value.executable = "/bin/proot"
+        mock_proot.return_value.proot_noseccomp = False
+        mock_futil.return_value.isdir.return_value = True
+        mock_futil.return_value.mkdir.return_value = True
+        mock_fbind.return_value.get_path.return_value = "/x"
+        for readonly in (False, True):
+            rcex = RuncEngine(self.local, self.xmode)
+            rcex.opt["readonly"] = readonly
+            rcex._container_specdir = "/spec"
+            rcex._filebind = mock_fbind
+            rcex._container_specjson = {"process": {"env": [], "args": []}}
+            rcex._create_mountpoint = Mock(return_value=True)
+            rcex._add_mount_spec = Mock()
+            self.assertTrue(rcex._proot_overlay("P2"))
+            tmp = [item for item in rcex._container_specjson["process"]["env"]
+                   if item.startswith("PROOT_TMP_DIR=")]
+            self.assertEqual(tmp, ["PROOT_TMP_DIR=/.udocker/tmp"
+                                   if readonly else "PROOT_TMP_DIR=/tmp"])
+            self.assertEqual(rcex._add_mount_spec.called, readonly)
 
 
 if __name__ == '__main__':

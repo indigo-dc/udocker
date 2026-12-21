@@ -1,20 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Classes for cURL management and tools"""
+"""Classes for HTTP downloads and tools"""
 
-import os
-import sys
 import json
+import os
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from udocker.genstr import is_genstr
 from udocker.config import Config
 from udocker.msg import Msg
 from udocker.utils.fileutil import FileUtil
 from udocker.utils.uprocess import Uprocess
-
-try:
-    import pycurl
-except ImportError:
-    pass
 
 if sys.version_info[0] >= 3:
     from io import BytesIO as strio
@@ -23,7 +22,7 @@ else:
 
 
 class CurlHeader(object):
-    """An http header parser to be used with PyCurl
+    """An http header parser for the HTTP backends
     Allows to retrieve the header fields and the status.
     Allows to obtain just the header by stopping the
     download (returning -1) e.g to get the content length
@@ -78,7 +77,7 @@ class CurlHeader(object):
 
 
 class GetURL(object):
-    """File downloader using PyCurl or a curl cli executable"""
+    """File downloader using urllib or a curl cli executable"""
 
     def __init__(self):
         """Load configuration common to the implementations"""
@@ -95,16 +94,45 @@ class GetURL(object):
     # pylint: disable=protected-access
     def _select_implementation(self):
         """Select which implementation to use"""
-        if GetURLpyCurl().is_available() and not self._curl_exec:
-            self._geturl = GetURLpyCurl()
+        proxy = self.http_proxy
+        if not proxy and not self._curl_exec:
+            try:
+                for value in urllib.request.getproxies().values():
+                    if GetURLurllib.is_socks(value):
+                        proxy = value
+                        break
+            except (OSError, ValueError):
+                pass
+        if self._curl_exec:
+            if GetURLexeCurl().is_available():
+                self._geturl = GetURLexeCurl()
+                self.cache_support = True
+                Msg().out("Debug: using curl executable",
+                          self._geturl._curl_exec, l=Msg.DBG)
+            else:
+                Msg().err("Error: UDOCKER_USE_CURL_EXECUTABLE is set but "
+                          "the curl executable was not found")
+                raise NameError('curl executable not available')
+        elif GetURLurllib.is_socks(proxy):
+            if GetURLexeCurl().is_available():
+                self._geturl = GetURLexeCurl()
+                self.cache_support = True
+                Msg().out("Debug: using curl executable for SOCKS proxy",
+                          self._geturl._curl_exec, l=Msg.DBG)
+            else:
+                Msg().err("Error: a SOCKS proxy needs the curl executable")
+                raise NameError('curl executable needed for SOCKS proxy')
+        elif GetURLurllib().is_available():
+            self._geturl = GetURLurllib()
             self.cache_support = True
-            Msg().out("Debug: using pycurl", l=Msg.DBG)
+            Msg().out("Debug: using urllib", l=Msg.DBG)
         elif GetURLexeCurl().is_available():
             self._geturl = GetURLexeCurl()
+            self.cache_support = True
             Msg().out("Debug: using curl executable", self._geturl._curl_exec, l=Msg.DBG)
         else:
-            Msg().err("Error: need curl or pycurl to perform downloads")
-            raise NameError('need curl or pycurl')
+            Msg().err("Error: need urllib or curl to perform downloads")
+            raise NameError('need urllib or curl')
 
     def get_content_length(self, hdr):
         """Get content length from the http header"""
@@ -152,135 +180,259 @@ class GetURL(object):
             return 404
 
 
-class GetURLpyCurl(GetURL):
-    """Downloader implementation using PyCurl"""
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Return redirect responses to the caller instead of following them"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Never follow a redirect inside urllib"""
+        return None
+
+
+class GetURLurllib(GetURL):
+    """Downloader implementation using the Python standard library"""
+
+    _REDIRECT_CODES = (301, 302, 303, 307, 308)
+    _MAX_REDIRECTS = 50
 
     def __init__(self):
         GetURL.__init__(self)
         self._url = None
 
     def is_available(self):
-        """Can we use this approach for download"""
-        try:
-            dummy = pycurl.Curl()
-        except (NameError, AttributeError):
-            return False
+        """The standard library is always available"""
         return True
 
     def _select_implementation(self):
         """Override the parent class method"""
         return
 
-    def _set_defaults(self, pyc, hdr):
-        """Set options for pycurl"""
+    @staticmethod
+    def is_socks(proxy):
+        """Check whether the proxy uses the SOCKS protocol"""
+        if not proxy or "://" not in str(proxy):
+            return False
+        return str(proxy).split("://", 1)[0].lower().startswith("socks")
+
+    def _ssl_context(self):
+        """TLS context honoring --insecure and the host CA bundle"""
+        context = ssl.create_default_context()
         if self.insecure:
-            pyc.setopt(pyc.SSL_VERIFYPEER, 0)
-            pyc.setopt(pyc.SSL_VERIFYHOST, 0)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            return context
+        if not context.get_ca_certs():
+            for path in ("/etc/ssl/certs/ca-certificates.crt",
+                         "/etc/pki/tls/certs/ca-bundle.crt",
+                         "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"):
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    context.load_verify_locations(cafile=path)
+                except (OSError, ssl.SSLError):
+                    continue
+                break
+        return context
 
-        pyc.setopt(pyc.FOLLOWLOCATION, False)
-        pyc.setopt(pyc.FAILONERROR, False)
-        pyc.setopt(pyc.NOPROGRESS, True)
-        pyc.setopt(pyc.HEADERFUNCTION, hdr.write)
-        pyc.setopt(pyc.USERAGENT, self.agent)
-        pyc.setopt(pyc.CONNECTTIMEOUT, self.ctimeout)
-        pyc.setopt(pyc.TIMEOUT, self.timeout)
-        pyc.setopt(pyc.PROXY, self.http_proxy)
-        if Msg.level >= Msg.VER:
-            pyc.setopt(pyc.VERBOSE, True)
+    def _opener(self, kwargs):
+        """Build an opener with the proxy and TLS settings of this call"""
+        handlers = [_NoRedirectHandler()]
+        proxy = kwargs.get("proxy") or self.http_proxy
+        if proxy:
+            proxies = {"http": str(proxy), "https": str(proxy)}
+            handlers.append(urllib.request.ProxyHandler(proxies))
         else:
-            pyc.setopt(pyc.VERBOSE, False)
-        self._url = ""
+            handlers.append(urllib.request.ProxyHandler())
+        handlers.append(urllib.request.HTTPSHandler(
+            context=self._ssl_context()))
+        return urllib.request.build_opener(*handlers)
 
-    def _mkpycurl(self, pyc, hdr, buf, *args, **kwargs):
-        """Prepare curl command line according to invocation options"""
-        self._url = str(args[0])
-        pyc.setopt(pycurl.URL, self._url)
-        if "follow" in kwargs:
-            pyc.setopt(pyc.FOLLOWLOCATION, kwargs["follow"])
-        if "post" in kwargs:
-            pyc.setopt(pyc.POST, 1)
-            pyc.setopt(pyc.HTTPHEADER, ['Content-Type: application/json'])
-            pyc.setopt(pyc.POSTFIELDS, json.dumps(kwargs["post"]))
-        if "sizeonly" in kwargs:
-            hdr.sizeonly = True
-        if "proxy" in kwargs and kwargs["proxy"]:
-            pyc.setopt(pyc.PROXY, pyc.USERAGENT, kwargs["proxy"])
-        if "ctimeout" in kwargs:
-            pyc.setopt(pyc.CONNECTTIMEOUT, kwargs["ctimeout"])
-        if "header" in kwargs:  # avoid known pycurl bug
-            clean_header_list = []
-            for header_item in kwargs["header"]:
-                if str(header_item).startswith("Authorization: Bearer"):
-                    if "Signature=" in self._url:
-                        continue
-                    if "redirect" in kwargs:
-                        continue
-                clean_header_list.append(str(header_item))
-            pyc.setopt(pyc.HTTPHEADER, clean_header_list)
-        if "v" in kwargs:
-            pyc.setopt(pyc.VERBOSE, kwargs["v"])
-        if "nobody" in kwargs:
-            pyc.setopt(pyc.NOBODY, kwargs["nobody"])  # header only no content
-        if "timeout" in kwargs:
-            pyc.setopt(pyc.TIMEOUT, kwargs["timeout"])
-        if "ofile" in kwargs:
-            output_file = kwargs["ofile"]
-            pyc.setopt(pyc.TIMEOUT, self.download_timeout)
-            openflags = "wb"
-            if "resume" in kwargs and kwargs["resume"]:
-                pyc.setopt(pyc.RESUME_FROM, FileUtil(output_file).size())
-                openflags = "ab"
-            try:
-                filep = open(output_file, openflags)
-            except(IOError, OSError):
-                Msg().err("Error: opening download file: %s" % output_file)
-                raise
-            pyc.setopt(pyc.WRITEDATA, filep)
-        else:
-            filep = None
-            output_file = ""
-            pyc.setopt(pyc.WRITEFUNCTION, buf.write)
+    @staticmethod
+    def _headers(url, kwargs):
+        """Request header lines as (name, value) tuples"""
+        headers = []
+        for item in kwargs.get("header", []) or []:
+            item = str(item)
+            if item.startswith("Authorization: Bearer"):
+                if "Signature=" in url or "redirect" in kwargs:
+                    continue
+            headers.append(item)
+        if "post" in kwargs and not any(
+                item.lower().startswith("content-type:") for item in headers):
+            headers.append("Content-Type: application/json")
+        return headers
+
+    @staticmethod
+    def _drop_authorization(headers):
+        """Remove credentials before following a cross-host redirect"""
+        return [item for item in headers
+                if not item.lower().startswith("authorization:")]
+
+    @staticmethod
+    def _request(url, method, body, headers, agent):
+        """Build a urllib Request, merging repeated header names"""
+        request = urllib.request.Request(url, data=body, method=method)
+        collected = []
+        index = {}
+        for item in headers:
+            fields = item.split(":", 1)
+            if len(fields) != 2:
+                continue
+            name = fields[0].strip()
+            value = fields[1].strip()
+            if not name:
+                continue
+            key = name.lower()
+            if key in index:
+                pos = index[key]
+                collected[pos] = (collected[pos][0],
+                                  collected[pos][1] + ", " + value)
+            else:
+                index[key] = len(collected)
+                collected.append((name, value))
+        for (name, value) in collected:
+            request.add_header(name, value)
+        if agent:
+            request.add_header("User-Agent", agent)
+        return request
+
+    @staticmethod
+    def _status_line(resp, code):
+        """HTTP status line in the format libcurl writes to headers"""
+        version = getattr(resp, "version", None)
+        if version is None:
+            version = getattr(getattr(resp, "fp", None), "version", None)
+        prefix = {10: "HTTP/1.0", 11: "HTTP/1.1",
+                  20: "HTTP/2"}.get(version, "HTTP/1.1")
+        reason = getattr(resp, "reason", None)
+        if reason is None:
+            reason = getattr(resp, "msg", "") or ""
+        return "%s %d %s" % (prefix, code, reason)
+
+    def _write_headers(self, hdr, resp, code):
+        """Populate the CurlHeader from an urllib response"""
+        hdr.data["X-ND-HTTPSTATUS"] = self._status_line(resp, code)
+        for (key, value) in resp.headers.items():
+            hdr.write("%s: %s\r\n" % (key, value))
         hdr.data["X-ND-CURLSTATUS"] = 0
-        return(output_file, filep)
 
     def get(self, *args, **kwargs):
-        """http get implementation using the PyCurl"""
+        """http get implementation using the standard library"""
         hdr = CurlHeader()
         buf = strio()
-        pyc = pycurl.Curl()
-        self._set_defaults(pyc, hdr)
-        try:
-            (output_file, filep) = \
-                    self._mkpycurl(pyc, hdr, buf, *args, **kwargs)
-            Msg().out("Debug: curl url", self._url, l=Msg.DBG)
-            Msg().out("Debug: curl arg ", kwargs, l=Msg.DBG)
-            pyc.perform()     # call pyculr
-        except(IOError, OSError):
-            return (None, None)
-        except pycurl.error as error:
-            errno, errstr = error.args
-            hdr.data["X-ND-CURLSTATUS"] = errno
-            if not hdr.data["X-ND-HTTPSTATUS"]:
-                hdr.data["X-ND-HTTPSTATUS"] = errstr
-        status_code = self.get_status_code(hdr.data["X-ND-HTTPSTATUS"])
+        if len(args) != 1:
+            raise TypeError('wrong number of arguments')
+        url = str(args[0])
+        self._url = url
+        hdr.data["X-ND-CURLSTATUS"] = 0
         if "header" in kwargs:
             hdr.data["X-ND-HEADERS"] = kwargs["header"]
-        if status_code == 401:  # needs authentication
-            pass
-        elif 300 <= status_code <= 308:  # redirect
-            pass
-        elif "ofile" in kwargs:
-            filep.close()
-            if status_code == 206 and "resume" in kwargs:
-                pass
-            elif status_code == 416 and "resume" in kwargs:
-                kwargs["resume"] = False
-                (hdr, buf) = self.get(self._url, **kwargs)
-            elif status_code != 200:
-                Msg().err("Error: in download: " + str(
-                    hdr.data["X-ND-HTTPSTATUS"]))
-                FileUtil(output_file).remove()
-        return (hdr, buf)
+        method = "GET"
+        body = None
+        if kwargs.get("nobody"):
+            method = "HEAD"
+        elif "post" in kwargs:
+            method = "POST"
+            body = json.dumps(kwargs["post"]).encode("utf-8")
+        headers = self._headers(url, kwargs)
+        ofile = kwargs.get("ofile")
+        offset = 0
+        if ofile and kwargs.get("resume") and os.path.exists(ofile):
+            try:
+                offset = os.path.getsize(ofile)
+            except OSError:
+                offset = 0
+        if ofile and offset:
+            headers.append("Range: bytes=%d-" % offset)
+        if ofile:
+            timeout = self.download_timeout
+        else:
+            timeout = kwargs.get("timeout", self.timeout)
+        max_redirects = self._MAX_REDIRECTS if kwargs.get("follow") else 0
+        redirects = 0
+        retried_range = False
+        while True:
+            request = self._request(url, method, body, headers, self.agent)
+            Msg().out("Debug: urllib url", url, l=Msg.DBG)
+            Msg().out("Debug: urllib arg ", kwargs, l=Msg.DBG)
+            try:
+                resp = self._opener(kwargs).open(request,
+                                                 timeout=timeout)
+            except urllib.error.HTTPError as error:
+                resp = error
+            except (urllib.error.URLError, OSError, ValueError) as error:
+                reason = getattr(error, "reason", error)
+                hdr.data["X-ND-CURLSTATUS"] = \
+                    getattr(reason, "errno", None) or 1
+                Msg().out("Debug: urllib error", str(error), l=Msg.DBG)
+                return (hdr, buf)
+            try:
+                status = int(getattr(resp, "code", None) or
+                             getattr(resp, "status", 0) or 0)
+                self._write_headers(hdr, resp, status)
+                if (redirects < max_redirects and
+                        status in self._REDIRECT_CODES and
+                        resp.headers.get("location")):
+                    location = resp.headers.get("location")
+                    newurl = urllib.parse.urljoin(url, location)
+                    if (urllib.parse.urlsplit(newurl).netloc !=
+                            urllib.parse.urlsplit(url).netloc):
+                        headers = self._drop_authorization(headers)
+                    if (status == 303 or
+                            (status in (301, 302) and method == "POST")):
+                        method = "GET"
+                        body = None
+                        headers = [item for item in headers
+                                   if not item.lower().startswith(
+                                       "content-type:")]
+                    url = newurl
+                    redirects += 1
+                    continue
+                if ofile:
+                    if status == 416 and offset and not retried_range:
+                        retried_range = True
+                        offset = 0
+                        headers = [item for item in headers
+                                   if not item.lower().startswith("range:")]
+                        continue
+                    if status in (200, 206):
+                        mode = "ab" if (status == 206 and offset) else "wb"
+                        try:
+                            filep = open(ofile, mode)
+                        except (IOError, OSError):
+                            Msg().err("Error: opening download file: %s" %
+                                      ofile)
+                            raise
+                        with filep:
+                            while True:
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    break
+                                filep.write(chunk)
+                    elif status == 401 or 300 <= status <= 308:
+                        pass    # caller follows redirect or authenticates
+                    else:
+                        Msg().err("Error: in download: " + str(
+                            hdr.data["X-ND-HTTPSTATUS"]))
+                        return (hdr, buf)
+                elif kwargs.get("nobody") or kwargs.get("sizeonly"):
+                    pass
+                else:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        buf.write(chunk)
+                return (hdr, buf)
+            except (OSError, ValueError) as error:
+                hdr.data["X-ND-CURLSTATUS"] = \
+                    getattr(error, "errno", None) or 1
+                Msg().out("Debug: urllib error", str(error), l=Msg.DBG)
+                return (hdr, buf)
+            finally:
+                try:
+                    resp.close()
+                except (AttributeError, OSError):
+                    pass
 
 
 class GetURLexeCurl(GetURL):
@@ -351,7 +503,7 @@ class GetURLexeCurl(GetURL):
                 self._opts["header"] += ["-H", str(header_item)]
         if 'v' in kwargs and kwargs['v']:
             self._opts["verbose"] = ["-v"]
-        if "nobody" in kwargs and kwargs["nobody"]:
+        if (kwargs.get("nobody") or kwargs.get("sizeonly")):
             self._opts["nobody"] = ["--head"]
         if "ofile" in kwargs:
             FileUtil(self._files["output_file"]).remove()
@@ -407,7 +559,7 @@ class GetURLexeCurl(GetURL):
         if "ofile" not in kwargs:
             try:
                 buf = strio(open(self._files["output_file"], 'rb').read())
-            except(IOError, OSError):
+            except (IOError, OSError):
                 Msg().err("Error: reading curl output file to buffer")
             FileUtil(self._files["output_file"]).remove()
         FileUtil(self._files["error_file"]).remove()

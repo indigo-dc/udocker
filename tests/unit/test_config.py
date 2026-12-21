@@ -9,6 +9,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 from udocker.config import Config
 import collections
+import os
 
 collections.Callable = collections.abc.Callable
 BUILTINS = "builtins"
@@ -27,7 +28,11 @@ class ConfigTestCase(TestCase):
         self.assertIs(config.conf['reposdir'], None)
         self.assertIs(config.conf['layersdir'], None)
         self.assertIs(config.conf['containersdir'], None)
-        self.assertIsInstance(config.conf['homedir'], str)
+        self.assertIsInstance(config.conf['progdir'], str)
+        self.assertTrue(os.path.isdir(config.conf['progdir']))
+        self.assertNotEqual(config.conf['progdir'], config.conf['topdir'])
+        self.assertFalse(config.conf['topdir'].startswith(
+            config.conf['progdir'] + os.sep))
         self.assertIsInstance(config.conf['config'], str)
         self.assertIsInstance(config.conf['keystore'], str)
         self.assertIsInstance(config.conf['tmpdir'], str)
@@ -50,11 +55,15 @@ class ConfigTestCase(TestCase):
     def test_02__file_override(self, mock_exists, mock_cpread, mock_cpitems):
         """Test02 Config()._file_override"""
         cfile = "/home/udocker.conf"
-        mock_exists.side_effect = [False, False, True]
+        mock_exists.side_effect = [False, True, False]
         mock_cpread.return_value = None
         mock_cpitems.return_value = [("verbose_level", 5)]
         Config()._file_override(cfile)
         self.assertEqual(Config.conf['verbose_level'], 5)
+        paths = [str(call) for call in mock_exists.call_args_list]
+        self.assertFalse([path for path in paths if "/etc/" in path])
+        self.assertIn(Config.conf['progdir'], paths[0])
+        self.assertIn(Config.conf['topdir'], paths[1])
 
     @patch('udocker.config.os.getenv')
     def test_03__env_override(self, mock_env):

@@ -29,7 +29,7 @@ class GetURLexeCurlTestCase(TestCase):
         pass
 
     def _get(self, *args, **kwargs):
-        """Mock for pycurl.get."""
+        """Mock backend get()."""
         return args[0]
 
     def test_01_init(self):
@@ -116,6 +116,18 @@ class GetURLexeCurlTestCase(TestCase):
         # status = geturl._mkcurlcmd(argl, kargl)
         # self.assertFalse(mock_jdump.called)
         # self.assertEqual(status, res)
+
+    def test_07__mkcurlcmd_sizeonly(self):
+        """Test07 GetURLexeCurl()._mkcurlcmd() HEAD for sizeonly."""
+        geturl = GetURLexeCurl()
+        geturl._opts = dict()
+        geturl._files = {"url": "", "error_file": "/tmp/err",
+                         "output_file": "/tmp/out",
+                         "header_file": "/tmp/hdr"}
+        status = geturl._mkcurlcmd("http://host", sizeonly=True)
+        self.assertIn("--head", status)
+        status = geturl._mkcurlcmd("http://host", nobody=True)
+        self.assertIn("--head", status)
 
     def test_06_get(self):
         """Test06 GetURLexeCurl().get()."""

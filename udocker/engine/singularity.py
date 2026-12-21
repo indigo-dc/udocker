@@ -3,7 +3,6 @@
 
 import sys
 import os
-import subprocess
 
 from udocker.engine.base import ExecutionEngineCommon
 from udocker.msg import Msg
@@ -87,6 +86,16 @@ class SingularityEngine(ExecutionEngineCommon):
             singularityenv["SINGULARITYENV_%s" % key] = val
         return singularityenv
 
+    def _singularity_debug(self):
+        """Verbosity options passed to the singularity executable"""
+        if Msg.level >= Msg.DBG:
+            return ["--debug", "-v"]
+        if self._has_option("--silent"):
+            return ["--silent"]
+        if self._has_option("--quiet"):
+            return ["--quiet"]
+        return []
+
     def _make_container_directories(self):
         """Create directories expected by Singularity"""
         FileUtil(self.container_root + "/var/tmp").mkdir()
@@ -97,13 +106,11 @@ class SingularityEngine(ExecutionEngineCommon):
         FileUtil(self.container_root + "/root").mkdir()
 
     def _run_invalid_options(self):
-        """check -p --publish -P --publish-all --net-coop"""
-        if self.opt["portsmap"]:
-            Msg().out("Warning: this execution mode does not support "
-                      "-p --publish", l=Msg.WAR)
-        if self.opt["netcoop"]:
-            Msg().out("Warning: this execution mode does not support "
-                      "-P --netcoop --publish-all", l=Msg.WAR)
+        """Port publishing is handled by PRoot (P modes) or by the
+        userspace TCP forwarder started by the CLI (F/R/S modes);
+        there is nothing to reject here.
+        """
+        return
 
     def _run_as_root(self):
         """Set configure running as normal user or as root via --fakeroot
@@ -156,14 +163,7 @@ class SingularityEngine(ExecutionEngineCommon):
 
         # set environment variables
         self._run_env_set()
-        if Msg.level >= Msg.DBG:
-            singularity_debug = ["--debug", "-v", ]
-        elif self._has_option("--silent"):
-            singularity_debug = ["--silent", ]
-        elif self._has_option("--quiet"):
-            singularity_debug = ["--quiet", ]
-        else:
-            singularity_debug = []
+        singularity_debug = self._singularity_debug()
 
         if self.executable.startswith(self.localrepo.bindir):
             Config.conf['singularity_options'].extend(["-u", ])
@@ -191,8 +191,37 @@ class SingularityEngine(ExecutionEngineCommon):
         self._run_env_cleanup_dict()
 
         # execute
+        os.environ.update(self._singularity_env_get())
         self._run_banner(self.opt["cmd"][0], '/')
-        status = subprocess.call(cmd_l, shell=False, close_fds=False,
-                                 env=os.environ.update(self._singularity_env_get()))
+        return self._exec_command(cmd_l)
 
-        return status
+    def exec_command(self, container_id, command, cwd="", env_vars=None,
+                     capture=False):
+        """Run a command in the container without starting an init process"""
+        saved_environ = dict(os.environ)
+        try:
+            self.opt["cmd"] = list(command)
+            if not self._run_init(container_id):
+                return 2
+            if cwd:
+                self.opt["cwd"] = cwd
+            for item in env_vars or []:
+                self.opt["env"].append(item)
+            self._make_container_directories()
+            self.select_singularity()
+            cmd_l = self._set_cpu_affinity()
+            cmd_l.append(self.executable)
+            cmd_l.extend(self._singularity_debug())
+            cmd_l.append("exec")
+            cmd_l.extend(Config.conf['singularity_options'])
+            if self.opt["cwd"]:
+                cmd_l.extend(["--pwd", self.opt["cwd"], ])
+            cmd_l.extend(self._get_volume_bindings())
+            cmd_l.append(self.container_root)
+            cmd_l.extend(self.opt["cmd"])
+            Msg().out("CMD =", cmd_l, l=Msg.VER)
+            os.environ.update(self._singularity_env_get())
+            return self._exec_command(cmd_l, capture=capture)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_environ)

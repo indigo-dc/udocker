@@ -4,7 +4,6 @@
 import os
 import sys
 import re
-import subprocess
 
 from udocker.genstr import is_genstr
 from udocker.msg import Msg
@@ -59,6 +58,8 @@ class FakechrootEngine(ExecutionEngineCommon):
 
         f_util = FileUtil(self.localrepo.libdir)
         fakechroot_so = f_util.find_file_in_dir(image_list)
+        if not fakechroot_so:
+            fakechroot_so = self._find_fallback_fakechroot(arch)
         if os.path.basename(fakechroot_so).count('-') != 3:
             Msg().out("Info: this OS or architecture might not be supported by",
                       "this execution mode",
@@ -72,6 +73,28 @@ class FakechrootEngine(ExecutionEngineCommon):
 
         Msg().out("Debug: fakechroot_so:", fakechroot_so, l=Msg.DBG)
         return fakechroot_so
+
+    def _find_fallback_fakechroot(self, arch):
+        """Pick a fakechroot library built for this architecture
+
+        Distributions missing from the bundled set (e.g. Gentoo) can use
+        any library built for the same architecture: libfakechroot is a
+        host side preload and the guest distribution is mostly irrelevant.
+        """
+        try:
+            names = sorted(os.listdir(self.localrepo.libdir))
+        except (IOError, OSError, TypeError):
+            return ""
+        for name in names:
+            if not (name.startswith("libfakechroot") and
+                    name.endswith(".so")):
+                continue
+            if arch in name or name == "libfakechroot.so":
+                path = os.path.join(self.localrepo.libdir, name)
+                Msg().out("Warning: using fallback fakechroot library:",
+                          path, l=Msg.WAR)
+                return path
+        return ""
 
     def _get_libc_pathname(self):
         """Get the pathname of libc in the container"""
@@ -115,9 +138,14 @@ class FakechrootEngine(ExecutionEngineCommon):
         map_volumes_list = []
         map_volumes_dict = {}
         for vol in self.opt["vol"]:
-            (host_path, cont_path) = Uvolume(vol).split()
+            uvolume = Uvolume(vol)
+            (host_path, cont_path) = uvolume.split()
             if not (host_path and cont_path):
                 continue
+            if uvolume.readonly:
+                Msg().out("Warning: read-only bind mounted read-write"
+                          " (fakechroot cannot enforce ro):", vol,
+                          l=Msg.WAR)
             real_host_path = os.path.realpath(host_path)
             if (host_path == cont_path and
                     Config.conf['fakechroot_expand_symlinks'] is False):
@@ -222,13 +250,11 @@ class FakechrootEngine(ExecutionEngineCommon):
                                        self._elfpatcher.get_patch_last_time())
 
     def _run_invalid_options(self):
-        """check -p --publish -P --publish-all --net-coop"""
-        if self.opt["portsmap"]:
-            Msg().out("Warning: this execution mode does not support "
-                      "-p --publish", l=Msg.WAR)
-        if self.opt["netcoop"]:
-            Msg().out("Warning: this execution mode does not support "
-                      "-P --netcoop --publish-all", l=Msg.WAR)
+        """Port publishing is handled by PRoot (P modes) or by the
+        userspace TCP forwarder started by the CLI (F/R/S modes);
+        there is nothing to reject here.
+        """
+        return
 
     def _run_add_script_support(self, exec_path):
         """Add an interpreter for non binary executables (scripts)"""
@@ -264,22 +290,8 @@ class FakechrootEngine(ExecutionEngineCommon):
         Msg().err("Error: sh not found")
         sys.exit(1)
 
-    def run(self, container_id):
-        """Execute a Docker container using Fakechroot. This is the main
-        method invoked to run the a container with Fakechroot.
-          * argument: container_id or name
-          * options:  many via self.opt see the help
-        """
-
-        # warning root execution not supported
-        self._uid_check()
-
-        # setup execution
-        exec_path = self._run_init(container_id)
-        if not exec_path:
-            return 2
-        exec_path = os.path.normpath(exec_path)
-
+    def _build_command_line(self, exec_path):
+        """Build the fakechroot command line for self.opt["cmd"]"""
         self._check_arch()
         self._run_invalid_options()
 
@@ -309,11 +321,50 @@ class FakechrootEngine(ExecutionEngineCommon):
                 cmd_l.append(container_loader)
         cmd_l.extend(self._run_add_script_support(exec_path))
         cmd_l.extend(self.opt["cmd"])
+        cwd = FileUtil(self.container_root).cont2host(self.opt["cwd"],
+                                                      self.opt["vol"])
+        return cmd_l, cwd
+
+    def run(self, container_id):
+        """Execute a Docker container using Fakechroot. This is the main method
+        invoked to run the a container with Fakechroot.
+          * argument: container_id or name
+          * options:  many via self.opt see the help
+        """
+
+        # warning root execution not supported
+        self._uid_check()
+
+        # setup execution
+        exec_path = self._run_init(container_id)
+        if not exec_path:
+            return 2
+        exec_path = os.path.normpath(exec_path)
+
+        cmd_l, cwd = self._build_command_line(exec_path)
         Msg().out("CMD =", cmd_l, l=Msg.VER)
 
         # execute
         self._run_banner(self.opt["cmd"][0], '#')
-        cwd = FileUtil(self.container_root).cont2host(self.opt["cwd"],
-                                                      self.opt["vol"])
-        status = subprocess.call(cmd_l, shell=False, close_fds=False, cwd=cwd)
-        return status
+        return self._exec_command(cmd_l, cwd=cwd)
+
+    def exec_command(self, container_id, command, cwd="", env_vars=None,
+                     capture=False):
+        """Run a command in the container without starting an init process"""
+        saved_environ = dict(os.environ)
+        try:
+            self._uid_check()
+            self.opt["cmd"] = list(command)
+            exec_path = self._run_init(container_id)
+            if not exec_path:
+                return 2
+            exec_path = os.path.normpath(exec_path)
+            if cwd:
+                self.opt["cwd"] = cwd
+            for item in env_vars or []:
+                self.opt["env"].append(item)
+            cmd_l, run_cwd = self._build_command_line(exec_path)
+            return self._exec_command(cmd_l, cwd=run_cwd, capture=capture)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_environ)

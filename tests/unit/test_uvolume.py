@@ -45,6 +45,43 @@ class UvolumeTestCase(TestCase):
         result = uvol.split()
         self.assertEqual(result, ('/data', '/data'))
 
+    def test_04_split_modes(self):
+        """Test04 Uvolume().split() with docker volume modes."""
+        uvol = Uvolume('/data:/contdata:ro')
+        self.assertEqual(uvol.split(), ('/data', '/contdata'))
+        self.assertEqual(uvol.mode, 'ro')
+        self.assertTrue(uvol.readonly)
+
+        uvol = Uvolume('/data:/contdata:ro,Z')
+        self.assertEqual(uvol.split(), ('/data', '/contdata'))
+        self.assertTrue(uvol.readonly)
+
+        uvol = Uvolume('/data:/contdata:rw')
+        self.assertEqual(uvol.split(), ('/data', '/contdata'))
+        self.assertFalse(uvol.readonly)
+
+        uvol = Uvolume('/data:/cont:weird')
+        self.assertEqual(uvol.split(), ('/data', '/cont:weird'))
+        self.assertEqual(uvol.mode, '')
+        self.assertFalse(uvol.readonly)
+
+        uvol = Uvolume('/data')
+        self.assertEqual(uvol.split(), ('/data', '/data'))
+
+    def test_04_anonymous(self):
+        """Test04 anonymous volume bindings (-v /path)"""
+        self.assertTrue(Uvolume('/data').anonymous)
+        self.assertTrue(Uvolume('/data:ro').anonymous)
+        self.assertTrue(Uvolume('/data:rw,Z').anonymous)
+        self.assertTrue(Uvolume(':/data').anonymous)
+        self.assertFalse(Uvolume('/data:/mnt').anonymous)
+        self.assertFalse(Uvolume('/data:/mnt:ro').anonymous)
+        self.assertFalse(Uvolume('name:/mnt').anonymous)
+        self.assertFalse(Uvolume('./data:/mnt').anonymous)
+        self.assertEqual(Uvolume('/data').anonymous_spec(), '/data')
+        self.assertEqual(Uvolume('/data:ro').anonymous_spec(), '/data:ro')
+        self.assertEqual(Uvolume(':/data').anonymous_spec(), '/data')
+
 
 if __name__ == '__main__':
     main()

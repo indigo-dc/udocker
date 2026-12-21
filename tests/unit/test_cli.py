@@ -5,11 +5,17 @@
 udocker unit tests: UdockerCLI
 """
 
+import os
+import shutil
+import stat
+import tempfile
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
 from udocker.config import Config
 from udocker.cmdparser import CmdParser
 from udocker.cli import UdockerCLI
+from udocker.cli import _docker_ports
+from udocker.container.dockerfile import DockerfileParser as RealDockerfileParser
 import collections
 
 collections.Callable = collections.abc.Callable
@@ -353,10 +359,10 @@ class UdockerCLITestCase(TestCase):
 
     @patch('udocker.cli.DockerIoAPI')
     @patch('udocker.cli.Msg')
-    @patch('udocker.cli.os.path.exists')
+    @patch('udocker.cli.os.path.isdir')
     @patch('udocker.cli.LocalFileAPI.save')
     @patch.object(UdockerCLI, '_check_imagespec')
-    def test_13_do_save(self, mock_chkimg, mock_save, mock_exists,
+    def test_13_do_save(self, mock_chkimg, mock_save, mock_isdir,
                         mock_msg, mock_dockerio):
         """Test13 UdockerCLI().do_save()."""
         mock_msg.level = 0
@@ -370,18 +376,18 @@ class UdockerCLITestCase(TestCase):
         argv = ["udocker", "save", "-o", "ipyrad", "ipyimg:latest"]
         cmdp = CmdParser()
         cmdp.parse(argv)
-        mock_exists.return_value = True
+        mock_isdir.return_value = True
         udoc = UdockerCLI(self.local)
         status = udoc.do_save(cmdp)
         self.assertEqual(status, 1)
-        self.assertTrue(mock_exists.called)
+        self.assertTrue(mock_isdir.called)
         self.assertFalse(mock_chkimg.called)
         self.assertFalse(mock_save.called)
 
         argv = ["udocker", "save", "-o", "ipyrad", "ipyimg:latest"]
         cmdp = CmdParser()
         cmdp.parse(argv)
-        mock_exists.return_value = False
+        mock_isdir.return_value = False
         mock_chkimg.return_value = ("ipyimg", "latest")
         mock_save.return_value = False
         udoc = UdockerCLI(self.local)
@@ -392,12 +398,12 @@ class UdockerCLITestCase(TestCase):
         argv = ["udocker", "save", "-o", "ipyrad", "ipyimg:latest"]
         cmdp = CmdParser()
         cmdp.parse(argv)
-        mock_exists.return_value = False
+        mock_isdir.return_value = False
         mock_chkimg.return_value = ("ipyimg", "latest")
         mock_save.return_value = True
         udoc = UdockerCLI(self.local)
         status = udoc.do_save(cmdp)
-        self.assertTrue(mock_exists.called)
+        self.assertTrue(mock_isdir.called)
         self.assertTrue(mock_chkimg.called)
         self.assertTrue(mock_save.called)
         self.assertEqual(status, 0)
@@ -741,7 +747,8 @@ class UdockerCLITestCase(TestCase):
         udoc = UdockerCLI(self.local)
         status = udoc.do_create(cmdp)
         self.assertEqual(status, 0)
-        self.assertFalse(self.local.set_container_name.called)
+        self.assertTrue(self.local.set_container_name.called)
+        self.assertIn("_", self.local.set_container_name.call_args[0][1])
 
         argv = ["udocker", "create", "--name=mycont", "ipyrad:latest"]
         cmdp = CmdParser()
@@ -946,6 +953,18 @@ class UdockerCLITestCase(TestCase):
         status = udoc.do_rm(cmdp)
         self.assertEqual(status, 0)
 
+        argv = ["udocker", "rm", "-f", "mycont"]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        self.local.del_container.reset_mock()
+        self.local.cd_container.return_value = "container-dir"
+        udoc = UdockerCLI(self.local)
+        with patch('udocker.cli.supervisor.is_running', return_value=True), \
+                patch.object(UdockerCLI, '_stop_container', return_value=1):
+            status = udoc.do_rm(cmdp)
+        self.assertEqual(status, 1)
+        self.assertFalse(self.local.del_container.called)
+
     @patch('udocker.cli.DockerIoAPI')
     @patch('udocker.cli.Msg')
     @patch.object(UdockerCLI, '_check_imagespec')
@@ -966,7 +985,8 @@ class UdockerCLITestCase(TestCase):
         udoc = UdockerCLI(self.local)
         status = udoc.do_rmi(cmdp)
         self.assertEqual(status, 1)
-        self.assertTrue(mock_chkimg.called)
+        # docker behaviour: no arguments is a usage error, no image lookup
+        self.assertFalse(mock_chkimg.called)
         self.assertFalse(self.local.isprotected_imagerepo.called)
 
         argv = ["udocker", "rmi", "ipyrad"]
@@ -1350,7 +1370,7 @@ class UdockerCLITestCase(TestCase):
         status = udoc.do_inspect(cmdp)
         self.assertEqual(status, 1)
 
-        argv = ["udocker", "inspect"]
+        argv = ["udocker", "inspect", "ipyrad:latest"]
         cmdp = CmdParser()
         cmdp.parse(argv)
         self.local.get_container_id.return_value = ""
@@ -1412,13 +1432,11 @@ class UdockerCLITestCase(TestCase):
     @patch('udocker.cli.ExecutionMode')
     @patch('udocker.cli.NvidiaMode')
     @patch('udocker.cli.FileUtil.rchmod')
-    @patch('udocker.cli.Unshare.namespace_exec')
     @patch('udocker.cli.MountPoint')
     @patch('udocker.cli.FileBind')
     @patch('udocker.cli.Msg')
     def test_35_do_setup(self, mock_msg, mock_fb, mock_mp,
-                         mock_unshr, mock_furchmod, mock_nv, mock_execm,
-                         mock_dockerio):
+                         mock_furchmod, mock_nv, mock_execm, mock_dockerio):
         """Test35 UdockerCLI().do_setup()."""
         mock_msg.level = 0
         argv = ["udocker", "-h"]
@@ -1456,7 +1474,6 @@ class UdockerCLITestCase(TestCase):
         mock_msg.level = 0
         mock_fb.return_value.restore.return_value = None
         mock_mp.return_value.restore.return_value = None
-        mock_unshr.return_value = None
         mock_furchmod.return_value = None
         mock_nv.return_value.set_mode.return_value = None
         mock_execm.return_value.set_mode.return_value = True
@@ -1465,7 +1482,6 @@ class UdockerCLITestCase(TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(mock_fb.return_value.restore.called)
         self.assertTrue(mock_mp.return_value.restore.called)
-        self.assertTrue(mock_unshr.called)
         self.assertTrue(mock_furchmod.called)
         self.assertTrue(mock_nv.return_value.set_mode.called)
         self.assertTrue(mock_execm.return_value.set_mode.called)
@@ -1479,7 +1495,6 @@ class UdockerCLITestCase(TestCase):
         mock_msg.level = 0
         mock_fb.return_value.restore.return_value = None
         mock_mp.return_value.restore.return_value = None
-        mock_unshr.return_value = None
         mock_furchmod.return_value = None
         mock_nv.return_value.set_mode.return_value = None
         mock_execm.return_value.set_mode.return_value = False
@@ -1565,6 +1580,579 @@ class UdockerCLITestCase(TestCase):
         status = udoc.do_help(cmdp)
         self.assertEqual(status, 0)
         self.assertTrue(mock_msg.return_value.out.called)
+
+    @patch('udocker.cli.DockerIoAPI')
+    @patch('udocker.cli.Msg')
+    @patch('udocker.cli.os.path.isfile')
+    @patch('udocker.cli.FileUtil')
+    @patch('udocker.cli.ContainerBuilder')
+    @patch('udocker.cli.DockerfileParser')
+    @patch.object(UdockerCLI, '_create')
+    @patch.object(UdockerCLI, '_check_imagespec')
+    def test_40_do_build(self, mock_chkimg, mock_create, mock_dfparser,
+                         mock_cbuilder, mock_fu, mock_isfile, mock_msg,
+                         mock_dockerio):
+        """Test40 UdockerCLI().do_build()."""
+        mock_msg.level = 0
+        # split_stages() is pure instruction-list logic, exercise the
+        # real implementation instead of stubbing it out
+        mock_dfparser.split_stages = RealDockerfileParser.split_stages
+
+        # -h : leftover general option triggers syntax error
+        argv = ["udocker", "-h"]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # build context directory does not exist
+        argv = ["udocker", "build", "-t", "myrepo/myimage:latest", "/nodir"]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_fu.return_value.isdir.return_value = False
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # Dockerfile not found
+        argv = ["udocker", "build", "-t", "myrepo/myimage:latest", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_fu.return_value.isdir.return_value = True
+        mock_isfile.return_value = False
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # image tag already exists and --force not given
+        argv = ["udocker", "build", "-t", "myrepo/myimage:latest", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_fu.return_value.isdir.return_value = True
+        mock_isfile.return_value = True
+        mock_chkimg.side_effect = [("myrepo/myimage", "latest")]
+        self.local.cd_imagerepo.return_value = True
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # Dockerfile does not start with FROM
+        argv = ["udocker", "build", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_fu.return_value.isdir.return_value = True
+        mock_isfile.return_value = True
+        mock_chkimg.side_effect = None
+        mock_dfparser.return_value.parse.return_value = [("RUN", "echo hi")]
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # FROM scratch is not supported
+        argv = ["udocker", "build", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_dfparser.return_value.parse.return_value = [("FROM", "scratch")]
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+
+        # successful build without --tag: prints the container id
+        argv = ["udocker", "build", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_dfparser.return_value.parse.return_value = [
+            ("FROM", "busybox:latest"), ("RUN", "echo hi")]
+        mock_chkimg.side_effect = [("busybox", "latest")]
+        self.local.cd_imagerepo.return_value = True
+        mock_create.return_value = "CONTAINERID"
+        mock_cbuilder.return_value.run_instructions.return_value = True
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 0)
+        self.assertTrue(mock_cbuilder.return_value.run_instructions.called)
+        self.assertFalse(mock_cbuilder.return_value.commit.called)
+
+        # RUN instruction fails: build container is deleted, error returned
+        argv = ["udocker", "build", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_chkimg.side_effect = [("busybox", "latest")]
+        mock_create.return_value = "CONTAINERID"
+        mock_cbuilder.return_value.run_instructions.return_value = False
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 1)
+        self.assertTrue(self.local.del_container.called)
+
+        # successful build with --tag: image is committed, container removed
+        argv = ["udocker", "build", "-t", "myrepo/myimage:latest", "."]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        mock_chkimg.side_effect = [("myrepo/myimage", "latest"),
+                                   ("busybox", "latest")]
+        self.local.cd_imagerepo.side_effect = \
+            lambda repo, tag: repo != "myrepo/myimage"
+        mock_create.return_value = "CONTAINERID"
+        mock_cbuilder.return_value.run_instructions.return_value = True
+        mock_cbuilder.return_value.commit.return_value = True
+        self.local.del_container.reset_mock()
+        udoc = UdockerCLI(self.local)
+        status = udoc.do_build(cmdp)
+        self.assertEqual(status, 0)
+        self.assertTrue(mock_cbuilder.return_value.commit.called)
+        self.assertTrue(self.local.del_container.called)
+
+    def test_41_tmpfs_mounts(self):
+        """Test41 --tmpfs and --mount type=tmpfs become volume binds."""
+        opt = {"mount": ["type=tmpfs,target=/run,tmpfs-mode=0755"]}
+        self.assertEqual(UdockerCLI._expand_mounts(opt), "")
+        self.assertEqual(opt["tmpfs"], ["/run:mode=0755"])
+
+        opt = {"mount": ["type=tmpfs,target=/run,tmpfs-size=64m"]}
+        self.assertEqual(UdockerCLI._expand_mounts(opt), "")
+        self.assertEqual(opt["tmpfs"], ["/run:size=64m"])
+
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        opt = {"tmpfs": ["/run:mode=0750"]}
+        self.assertTrue(UdockerCLI._setup_tmpfs(opt, base))
+        self.assertEqual(len(opt["vol"]), 1)
+        (host_path, target) = opt["vol"][0].rsplit(":", 1)
+        self.assertEqual(target, "/run")
+        self.assertTrue(os.path.isdir(host_path))
+        self.assertEqual(stat.S_IMODE(os.stat(host_path).st_mode), 0o750)
+
+        with open(os.path.join(host_path, "x"), "w") as handle:
+            handle.write("x")
+        self.assertTrue(UdockerCLI._setup_tmpfs({"tmpfs": ["/run"]}, base))
+        self.assertFalse(os.path.exists(os.path.join(host_path, "x")))
+
+    def test_42_resource_limits(self):
+        """Test42 docker resource flags become ulimit/nice values."""
+        opt = {"memory": "64m"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertIn("as=67108864", opt["ulimit"])
+
+        opt = {"pidslimit": "50"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["pids"], 50)
+        self.assertEqual(opt["ulimit"], [])
+
+        opt = {"pidslimit": "-1"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["ulimit"], [])
+
+        opt = {"cpus": "0.5"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["cpus"], 0.5)
+
+        opt = {"cpushares": "512"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["nice"], 10)
+
+        opt = {"cpuquota": "50000", "cpuperiod": "100000"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["cpus"], 0.5)
+
+        opt = {"cpuquota": "25000"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertEqual(opt["cpus"], 0.25)
+
+        opt = {"cpuquota": "-1"}
+        self.assertEqual(UdockerCLI._apply_resource_limits(opt), "")
+        self.assertNotIn("cpus", opt)
+
+        self.assertEqual(
+            UdockerCLI._apply_resource_limits({"cpus": "1",
+                                               "cpuquota": "50000"}),
+            "conflicting --cpus and --cpu-quota")
+        self.assertEqual(
+            UdockerCLI._apply_resource_limits({"cpuquota": "50000",
+                                               "cpuperiod": "0"}),
+            "invalid --cpu-period: 0")
+        self.assertEqual(
+            UdockerCLI._apply_resource_limits({"cpuquota": "x"}),
+            "invalid --cpu-quota: x")
+
+        self.assertEqual(
+            UdockerCLI._apply_resource_limits({"memory": "nope"}),
+            "invalid --memory: invalid size: nope")
+        self.assertEqual(
+            UdockerCLI._apply_resource_limits({"pidslimit": "x"}),
+            "invalid --pids-limit: x")
+        self.assertEqual(UdockerCLI._apply_resource_limits({}), "")
+
+    def test_43_update_changes(self):
+        """Test43 update validates memory, pids, cpus, shares, restart."""
+        argv = ["udocker", "update", "--memory=64m", "--pids-limit=50",
+                "--cpus=0.5", "--cpuset-cpus=0-1", "-c=512",
+                "--restart=on-failure:3", "ct"]
+        cmdp = CmdParser()
+        cmdp.parse(argv)
+        (changes, error) = UdockerCLI._update_changes(cmdp)
+        self.assertEqual(error, "")
+        self.assertEqual(changes, {"memory": 67108864, "pids": 50,
+                                   "cpus": 0.5, "cpuset": "0-1",
+                                   "cpu_shares": 512,
+                                   "restart": "on-failure:3"})
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "--pids-limit=-1", "ct"])
+        (changes, error) = UdockerCLI._update_changes(cmdp)
+        self.assertEqual((changes, error), ({"pids": -1}, ""))
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "--cpu-quota=50000",
+                    "--cpu-period=100000", "ct"])
+        (changes, error) = UdockerCLI._update_changes(cmdp)
+        self.assertEqual((changes, error), ({"cpus": 0.5}, ""))
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "--cpus=1", "--cpu-quota=50000",
+                    "ct"])
+        (changes, error) = UdockerCLI._update_changes(cmdp)
+        self.assertIn("conflicting", error)
+        self.assertEqual(changes, {"cpus": 1.0})
+
+        for (flag, value) in (("--memory", "x"), ("--pids-limit", "0"),
+                              ("--cpus", "-1"), ("--cpu-shares", "x"),
+                              ("--cpu-quota", "x"),
+                              ("--cpuset-cpus", "2-1"),
+                              ("--restart", "sometimes")):
+            cmdp = CmdParser()
+            cmdp.parse(["udocker", "update",
+                        "%s=%s" % (flag, value), "ct"])
+            (changes, error) = UdockerCLI._update_changes(cmdp)
+            self.assertTrue(error, (flag, value))
+            self.assertEqual(changes, {})
+
+    def test_44_update_persists(self):
+        """Test44 update saves the limits and applies them when stopped."""
+        self.local.get_container_id.return_value = "ct1"
+        self.local.cd_container.return_value = "/tmp/ct1"
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "--memory=64m", "ct1"])
+        udoc = UdockerCLI(self.local)
+        with patch("udocker.cli.supervisor.is_running",
+                   return_value=False), \
+                patch("udocker.cli.supervisor.write_update") as write:
+            self.assertEqual(udoc.do_update(cmdp), 0)
+        write.assert_called_once_with("/tmp/ct1", {"memory": 67108864})
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "ct1", "-c=512"])
+        with patch("udocker.cli.supervisor.is_running",
+                   return_value=False), \
+                patch("udocker.cli.supervisor.write_update") as write:
+            self.assertEqual(udoc.do_update(cmdp), 0)
+        write.assert_called_once_with("/tmp/ct1", {"cpu_shares": 512})
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "update", "--memory=1g", "ct1"])
+        with patch("udocker.cli.supervisor.is_running",
+                   return_value=False), \
+                patch.object(UdockerCLI, "_apply_updates_live",
+                             return_value=(["boom"], [], set())), \
+                patch("udocker.cli.supervisor.write_update") as write:
+            self.assertEqual(udoc.do_update(cmdp), 1)
+        self.assertFalse(write.called)
+
+    def test_45_update_limits_merge(self):
+        """Test45 saved updates override the saved monitor argv."""
+        opt = {"memory": "1g", "restart": "always"}
+        updates = {"memory": 64 * 1024 ** 2, "cpus": 0.5}
+        with patch("udocker.cli.supervisor.read_update",
+                   return_value=updates):
+            UdockerCLI._apply_update_limits(opt, "/tmp/ct1")
+        self.assertEqual(opt["memory"], 64 * 1024 ** 2)
+        self.assertEqual(opt["cpus"], 0.5)
+        self.assertEqual(opt["restart"], "always")
+
+    def test_46_update_live_warnings(self):
+        """Test46 live updates warn when a limit needs a restart."""
+        tree = [12345]
+        calls = []
+
+        def fake_prlimit(pid, name, soft=None):
+            """Record the calls and report a tight hard limit"""
+            calls.append((pid, name, soft))
+            if name == "nproc":
+                return (7, 7)
+            return (10, 5)
+
+        with patch("udocker.cli.ulimits_util.prlimit", fake_prlimit):
+            self.assertEqual(len(UdockerCLI._prlimit_tree(
+                tree, "as", 4096, "--memory")), 1)
+            self.assertEqual(len(UdockerCLI._prlimit_pids(tree, 100)), 1)
+        self.assertEqual(calls, [(12345, "as", None),
+                                 (12345, "nproc", None)])
+        self.assertEqual(
+            UdockerCLI._cpus_live("/proc/nonexistent", 0.5),
+            ["--cpus: the container was started without a CPU limit;"
+             " it applies on the next start"])
+
+    def test_47_update_live_runc(self):
+        """Test47 Rn limits live in the OCI spec and need a restart."""
+        with patch.object(UdockerCLI, "_is_runc_mode",
+                          return_value=True), \
+                patch("udocker.cli.supervisor.is_running",
+                      return_value=True), \
+                patch("udocker.cli.supervisor.read_state",
+                      return_value={"pid": 1}):
+            (errors, notes, applied) = UdockerCLI(
+                self.local)._apply_updates_live(
+                    "ct1", "/tmp/ct1", {"memory": 1024})
+        self.assertEqual(errors, [])
+        self.assertEqual(applied, {"memory"})
+        self.assertEqual(len(notes), 1)
+        self.assertIn("OCI", notes[0])
+
+    def test_49_update_argv(self):
+        """Test49 monitor replays carry the apply-update marker."""
+        argv = ["run", "ct1"]
+        self.assertEqual(UdockerCLI._update_argv(argv),
+                         ["run", "--apply-update", "ct1"])
+        marked = ["run", "--apply-update", "ct1"]
+        self.assertEqual(UdockerCLI._update_argv(marked), marked)
+
+        with patch("udocker.cli.supervisor.clear_update") as clear:
+            UdockerCLI._reset_update_limits(
+                {"cpuset": "", "memory": "64m", "restart": "always"},
+                "/tmp/ct1")
+        clear.assert_called_once_with("/tmp/ct1", ["memory", "restart"])
+        with patch("udocker.cli.supervisor.clear_update") as clear:
+            UdockerCLI._reset_update_limits({"cpuset": ""}, "/tmp/ct1")
+        self.assertFalse(clear.called)
+
+    def test_48_cpuset(self):
+        """Test48 cpuset parsing and live affinity changes."""
+        self.assertEqual(UdockerCLI._parse_cpuset("0-1,3"), {0, 1, 3})
+        for value in ("", "x", "2-1", "%d" % (os.cpu_count() or 1)):
+            with self.assertRaises(ValueError):
+                UdockerCLI._parse_cpuset(value)
+
+        saved = os.sched_getaffinity(0)
+        first = sorted(saved)[0]
+        try:
+            self.assertEqual(
+                UdockerCLI._cpuset_live([os.getpid()], str(first)), [])
+            self.assertEqual(os.sched_getaffinity(0), {first})
+        finally:
+            os.sched_setaffinity(0, saved)
+
+
+    @patch('udocker.cli.ExecutionMode')
+    def test_50_apply_runtime(self, mock_execmode):
+        """Test50 --runtime maps runc/nvidia/crun onto udocker"""
+        udoc = UdockerCLI(self.local)
+        exec_mode = mock_execmode.return_value
+        exec_mode.get_mode.return_value = "P1"
+        exec_mode.set_mode.return_value = True
+        self.assertEqual(udoc._apply_runtime("runc", "cid"), "")
+        exec_mode.set_mode.assert_called_once_with("R1")
+
+        exec_mode.reset_mock()
+        exec_mode.get_mode.return_value = "R2"
+        self.assertEqual(udoc._apply_runtime("io.containerd.runc.v2", "cid"),
+                         "")
+        self.assertFalse(exec_mode.set_mode.called)
+
+        self.assertIn("not available", udoc._apply_runtime("bogus", "cid"))
+        self.assertIn("setuid", udoc._apply_runtime("crun", "cid"))
+        self.assertIn("--location", udoc._apply_runtime("runc", ""))
+
+        with patch('udocker.cli.NvidiaMode') as nvidia:
+            nvidia.return_value.set_mode.return_value = True
+            self.assertEqual(udoc._apply_runtime("nvidia", "cid"), "")
+            nvidia.assert_called_once_with(self.local, "cid")
+            nvidia.return_value.set_mode.return_value = False
+            self.assertIn("not available",
+                          udoc._apply_runtime("nvidia", "cid"))
+
+    @patch('udocker.cli.DockerIoAPI')
+    @patch('udocker.cli.Msg')
+    def test_50_do_start_attach(self, mock_msg, mock_dockerio):
+        """Test50 start -a attaches from the start and returns the code"""
+        mock_msg.level = 0
+        self.local.get_container_id.return_value = "cid"
+        self.local.cd_container.return_value = "container-dir"
+        udoc = UdockerCLI(self.local)
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "start", "-a", "mycont"])
+        with patch('udocker.cli.supervisor.read_conf',
+                   return_value={"argv": ["udocker", "run", "img"]}), \
+                patch('udocker.cli.supervisor.read_state', return_value={}), \
+                patch('udocker.cli.supervisor.clear_stopped'), \
+                patch('udocker.cli.supervisor.spawn', return_value=True), \
+                patch('udocker.cli.supervisor.attach',
+                      return_value=7) as mock_attach, \
+                patch.object(UdockerCLI, '_is_runc_mode', return_value=False), \
+                patch('udocker.cli.os.remove', side_effect=OSError):
+            status = udoc.do_start(cmdp)
+        self.assertEqual(status, 7)
+        options = mock_attach.call_args[1]
+        self.assertEqual(options["offset"], 0)
+        self.assertTrue(options["no_stdin"])
+        self.assertIsNotNone(options["kill_func"])
+        self.assertFalse([item for item in
+                          mock_msg.return_value.out.call_args_list
+                          if "cid" in str(item)])
+
+    def test_51_apply_network(self):
+        """Test51 --network validation for the rootless modes"""
+        self.assertIn("R1-R3",
+                      UdockerCLI._apply_network({"netmode": "none"}, "P1"))
+        self.assertEqual(
+            UdockerCLI._apply_network({"netmode": "none"}, "R1"), "")
+        self.assertIn("conflicting", UdockerCLI._apply_network(
+            {"netmode": "none", "portsmap": ["80:80"]}, "R1"))
+        with patch('udocker.cli.Msg'):
+            self.assertEqual(
+                UdockerCLI._apply_network({"netmode": "bridge"}, "P1"), "")
+        self.assertEqual(
+            UdockerCLI._apply_network({"netmode": "host"}, "P1"), "")
+
+    def test_52_apply_publish(self):
+        """Test52 --publish validation: privileged ports, address, udp"""
+        opt = {"portsmap": ["8080:8080", "8080:8080",
+                            "127.0.0.1:9090:9090"]}
+        self.assertEqual(UdockerCLI._apply_publish(opt, "R1"), "")
+        self.assertEqual(opt["portsmap"],
+                         ["8080:8080", "127.0.0.1:9090:9090"])
+        self.assertIn("needs root",
+                      UdockerCLI._normalize_publish("80:8080", "R1")[1])
+        self.assertIn("needs root",
+                      UdockerCLI._normalize_publish("80:8080", "P1")[1])
+        self.assertIn("P1/P2",
+                      UdockerCLI._normalize_publish("8080:80", "R1")[1])
+        self.assertEqual(UdockerCLI._normalize_publish("8080:80", "P1"),
+                         (["8080:80"], ""))
+        self.assertIn("only tcp",
+                      UdockerCLI._normalize_publish("8080:53/udp", "R1")[1])
+        self.assertIn("PRoot",
+                      UdockerCLI._normalize_publish("127.0.0.1:8080:80",
+                                                    "P1")[1])
+        self.assertIn("invalid ranges specified for container and host"
+                      " Ports: 80 and 8000-8010",
+                      UdockerCLI._normalize_publish("8000-8010:80", "R1")[1])
+        with patch.object(UdockerCLI, '_free_tcp_port', return_value=49153):
+            self.assertEqual(UdockerCLI._normalize_publish("80", "P1"),
+                             (["49153:80"], ""))
+            self.assertEqual(
+                UdockerCLI._normalize_publish("127.0.0.1::8080", "R1"),
+                (["127.0.0.1:49153:8080"], ""))
+        self.assertEqual(_docker_ports(["8080:8080",
+                                        "127.0.0.1:9090:9090/tcp"]),
+                         "0.0.0.0:8080->8080/tcp, "
+                         "127.0.0.1:9090->9090/tcp")
+
+    def test_53_apply_shm_size(self):
+        """Test53 --shm-size: OCI size in R, private /dev/shm otherwise"""
+        opt = {"shmsize": "64m"}
+        self.assertEqual(UdockerCLI._apply_shm_size(opt, "R1"), "")
+        self.assertEqual(opt["shmsize"], 67108864)
+        self.assertNotIn("tmpfs", opt)
+        opt = {"shmsize": "64m"}
+        self.assertEqual(UdockerCLI._apply_shm_size(opt, "P1"), "")
+        self.assertEqual(opt["tmpfs"], ["/dev/shm:size=67108864"])
+        opt = {"shmsize": "64m"}
+        self.assertEqual(UdockerCLI._apply_shm_size(opt), "")
+        self.assertEqual(opt["shmsize"], 67108864)
+        self.assertNotIn("tmpfs", opt)
+        opt = {"shmsize": "0"}
+        self.assertEqual(UdockerCLI._apply_shm_size(opt, "P1"), "")
+        self.assertEqual(opt["shmsize"], 0)
+        self.assertIn("invalid --shm-size",
+                      UdockerCLI._apply_shm_size({"shmsize": "abc"}, "P1"))
+        with patch('udocker.cli.Msg') as mock_msg:
+            opt = {"shmsize": "64m", "ipc": "host"}
+            self.assertEqual(UdockerCLI._apply_shm_size(opt, "R1"), "")
+        self.assertEqual(opt["shmsize"], 0)
+        self.assertNotIn("tmpfs", opt)
+        self.assertIn("ignored", str(mock_msg.return_value.out.call_args))
+
+    def test_54_ulimit_hard_limit(self):
+        """Test54 a hard limit the host does not allow is refused rootless"""
+        import resource
+        current = resource.getrlimit(resource.RLIMIT_MEMLOCK)[1]
+        unlimited = (current < 0 or
+                     current == getattr(resource, "RLIM_INFINITY", -1))
+        error = UdockerCLI._apply_resource_limits(
+            {"ulimit": ["memlock=-1:-1"]})
+        if unlimited:
+            self.assertEqual(error, "")
+        else:
+            self.assertIn("cannot be raised rootless", error)
+            self.assertIn("memlock", error)
+
+
+    def test_55_error_envelope(self):
+        """Test55 docker-shaped error helpers"""
+        from udocker.cli import docker_daemon_error, docker_flag_error
+        from udocker.cli import docker_usage_error
+        with patch('udocker.cli.Msg') as mock_msg:
+            docker_usage_error("stop")
+            self.assertEqual(
+                mock_msg.return_value.err.call_args[0][0],
+                "udocker: 'udocker stop' requires at least 1 argument\n\n"
+                "Usage:  udocker stop [OPTIONS] CONTAINER [CONTAINER...]\n\n"
+                "See 'udocker stop --help' for more information")
+            docker_flag_error("ps", "--bogus")
+            self.assertEqual(
+                mock_msg.return_value.err.call_args[0][0],
+                "unknown flag: --bogus\n\nUsage:  udocker ps [OPTIONS]\n\n"
+                "Run 'udocker ps --help' for more information")
+            docker_flag_error("", "--bogus", global_option=True)
+            self.assertIn("Usage:  udocker [OPTIONS] COMMAND",
+                          mock_msg.return_value.err.call_args[0][0])
+            docker_daemon_error("No such container: x")
+            self.assertEqual(mock_msg.return_value.err.call_args[0][0],
+                             "Error response from daemon: "
+                             "No such container: x")
+
+    @patch('udocker.cli.DockerIoAPI')
+    @patch('udocker.cli.Msg')
+    def test_56_resolve_container(self, mock_msg, mock_dockerio):
+        """Test56 a missing container is the daemon's answer, args are usage"""
+        self.local.get_container_id.return_value = None
+        udoc = UdockerCLI(self.local)
+        self.assertFalse(udoc._resolve_container("nope", "stop"))
+        self.assertEqual(mock_msg.return_value.err.call_args[0][0],
+                         "Error response from daemon: "
+                         "No such container: nope")
+        self.assertEqual(udoc._resolve_container(None, "stop"), "")
+        text = mock_msg.return_value.err.call_args[0][0]
+        self.assertIn("'udocker stop' requires at least 1 argument", text)
+        self.assertIn("See 'udocker stop --help'", text)
+
+    def test_57_familiar_name(self):
+        """Test57 familiar image names like docker reference.FamiliarString"""
+        self.assertEqual(UdockerCLI._familiar_name("busybox", "latest"),
+                         "busybox:latest")
+        self.assertEqual(
+            UdockerCLI._familiar_name("docker.io/library/busybox", "latest"),
+            "busybox:latest")
+        self.assertEqual(
+            UdockerCLI._familiar_name("docker.io/library/busybox:tag"),
+            "busybox:tag")
+        self.assertEqual(UdockerCLI._familiar_name("localhost:5000/x", "1"),
+                         "localhost:5000/x:1")
+
+    @patch('udocker.cli.DockerIoAPI')
+    @patch('udocker.cli.Msg')
+    def test_58_inspect_missing(self, mock_msg, mock_dockerio):
+        """Test58 inspect prints the empty array, then docker's error"""
+        udoc = UdockerCLI(self.local)
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "inspect", "nope"])
+        with patch.object(UdockerCLI, '_inspect_one', return_value=None):
+            status = udoc.do_inspect(cmdp)
+        self.assertEqual(status, 1)
+        self.assertEqual(mock_msg.return_value.out.call_args[0][0], "[]")
+        self.assertEqual(mock_msg.return_value.err.call_args[0][0],
+                         "Error: No such object: nope")
 
 
 if __name__ == '__main__':

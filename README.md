@@ -4,459 +4,417 @@
 [![SQAaaS badge](https://github.com/EOSC-synergy/SQAaaS/raw/master/badges/badges_150x116/badge_software_gold.png)](https://api.eu.badgr.io/public/assertions/_HIuuD5PRMipzM62mWTk3Q "SQAaaS gold badge achieved")
 
 ---
-![logo](docs/logo-small.png)
 
-udocker is a basic user tool to execute simple docker containers in user
-space without requiring root privileges. Enables download and execution
-of docker containers by non-privileged users in Linux systems where
-docker is not available. It can be used to pull and execute docker
-containers in Linux batch systems and interactive clusters that are
-managed by other entities such as grid infrastructures or externally
-managed batch or interactive systems.
+# udocker
 
-udocker does not require any type of privileges nor the deployment of
-services by system administrators. It can be downloaded and executed
-entirely by the end user. The limited root functionality provided by
-some of the udocker execution modes is either simulated or provided
-via user namespaces.
+![udocker logo](docs/logo-small.png)
 
-udocker is a wrapper around several tools and libraries to mimic a
-subset of the docker capabilities including pulling images and running
-containers with minimal functionality.
+udocker runs Docker container images as an unprivileged user. It needs no
+daemon, no root and no setuid helper, and its installation stays inside
+`$HOME`. Images are pulled from Docker-compatible registries, unpacked into a
+private repository, and executed in a chroot-like tree built from PRoot,
+fakechroot, runc, crun or Singularity.
 
-**Important notice: We have changed the udocker tools location as of udocker 1.3.17.
-This affects the configuration option `conf['tarball']` and environment variable
-`UDOCKER_TARBALL`, so if you are using udocker <= 1.3.16, make sure to:
-`export UDOCKER_TARBALL=https://download.a.incd.pt/udocker/udocker-englib-1.2.11.tar.gz`.**
+The command line follows the docker 29.9.3 CLI: command groups, docker-layout
+help pages, and docker's argument-count errors. Options that would change
+what the container does are refused with a stated reason instead of being
+ignored.
 
-## Documentation
+> **Fork status.** This is `sulinivan/udocker`, a personal fork of [indigo-dc/udocker](https://github.com/indigo-dc/udocker). 
+> Development is carried out in `master-fork`, the default branch for this fork.
+>  `master` is a mirror copy of the main repository and is not updated. 
+> During development, I used DeepSeek-V4.1-Flash-1017. 
+> For my tasks, the current version is sufficient, and I don’t plan to develop it further for now.
 
-The full documentation is available at:
+## Install
 
-* [udocker documentation](https://indigo-dc.github.io/udocker/)
-* [Installation manual](https://indigo-dc.github.io/udocker/installation_manual.html)
-* [User manual](https://indigo-dc.github.io/udocker/user_manual.html)
-* [Reference card](https://indigo-dc.github.io/udocker/reference_card.html)
+You need Linux and Python 3.8 or newer; [Requirements](#requirements) covers the rest. PRoot, runc and
+the fakechroot libraries are downloaded into `$HOME` on first use.
 
-## How does it work
-
-udocker is written in Python, it has a minimal set of dependencies so
-that can be executed in a wide range of Linux systems.
-
-udocker does not make use of docker nor requires its presence.
-
-udocker "executes" the containers by simply providing a chroot like
-environment over the extracted container. The current implementation
-supports different methods to mimic chroot thus enabling execution of
-containers under a chroot like environment without requiring privileges.
-udocker transparently supports several methods to execute the containers
-based on external tools and libraries such as:
-
-* PRoot
-* Fakechroot
-* runc
-* crun
-* Singularity
-
-With the exception of Singularity the tools and libraries to support
-execution are downloaded and deployed by udocker during the installation
-process. This installation is performed in the user home directory
-and does not require privileges. The udocker related files such as
-libraries, executables, documentation, licenses, container images and
-extracted directory trees are placed by default under `$HOME/.udocker`.
-
-## Advantages
-
-* Can be deployed by the end-user
-* Does not require privileges for installation
-* Does not require privileges for execution
-* Does not require compilation, just transfer the Python code
-* Encapsulates several tools and execution methods
-* Includes the required tools already statically compiled to work
-  across systems
-* Provides a docker like command line interface
-* Supports a subset of docker commands:
-  search, pull, import, export, load, save, login, logout, create and run
-* Understands docker container metadata
-* Allows loading of docker and OCI containers
-* Supports NVIDIA GPGPU applications
-* Can execute in systems and environments where Linux namespaces
-  support is unavailable
-* Runs both on new and older Linux distributions including:
-  CentOS 6, CentOS 7, CentOS 8, Ubuntu 14, Ubuntu 16, Ubuntu 18, Ubuntu 20,
-  Ubuntu 21, Alpine, Fedora, etc
-
-## Python 2 and Python 3
-
-Since v1.3.0, udocker supports Python 2.7 and Python >= 3.6.
-The original udocker v1.1.x for Python 2 is no longer maintained
-but is still available
-[here](https://github.com/indigo-dc/udocker/tree/v1.1.8).
-
-## Syntax
-
-```txt
-        Commands:
-          search <repo/expression>      :Search dockerhub for container images
-          pull <repo/image:tag>         :Pull container image from dockerhub
-          create <repo/image:tag>       :Create container from a pulled image
-          run <container>               :Execute container
-          run <repo/image:tag>          :Pull, create and execute container
-
-          images -l                     :List container images
-          ps -m -s                      :List created containers
-          name <container_id> <name>    :Give name to container
-          rmname <name>                 :Delete name from container
-          rename <name> <new_name>      :Change container name
-          clone <container_id>          :Duplicate container
-          rm <container-id>             :Delete container
-          rmi <repo/image:tag>          :Delete image
-          tag <repo/image:tag> <repo2/image2:tag2> :Tag image
-
-          import <tar> <repo/image:tag> :Import tar file (exported by docker)
-          import - <repo/image:tag>     :Import from stdin (exported by docker)
-          export -o <tar> <container>   :Export container directory tree
-          export - <container>          :Export container directory tree
-          load -i <imagefile>           :Load image from file (saved by docker)
-          load                          :Load image from stdin (saved by docker)
-          save -o <imagefile> <repo/image:tag>  :Save image with layers to file
-
-          inspect <repo/image:tag>      :Return low level information on image
-          inspect -p <container>        :Return path to container location
-          verify <repo/image:tag>       :Verify a pulled or loaded image
-          manifest inspect <repo/image:tag> :Print manifest metadata
-
-          protect <repo/image:tag>      :Protect repository
-          unprotect <repo/image:tag>    :Unprotect repository
-          protect <container>           :Protect container
-          unprotect <container>         :Unprotect container
-
-          mkrepo <top-repo-dir>         :Create another repository in location
-          setup                         :Change container execution settings
-          login                         :Login into docker repository
-          logout                        :Logout from docker repository
-
-          help                          :This help
-          run --help                    :Command specific help
-          version                       :Shows udocker version
-
-        Options common to all commands must appear before the command:
-          -D                            :Debug
-          --quiet                       :Less verbosity
-          --repo=<directory>            :Use repository at directory
-          --insecure                    :Allow insecure non authenticated https
-          --allow-root                  :Allow execution by root NOT recommended
-```
-
-## Examples
-
-Some examples of usage:
-
-Search container images in dockerhub and listing tags.
+From a checkout:
 
 ```bash
-udocker search  fedora
-udocker search  ubuntu
-udocker search  debian
-
-udocker search --list-tags ubuntu
+python3 setup.py
 ```
 
-Pull from dockerhub and list the pulled images.
+The installer writes:
 
-```bash
-udocker pull   fedora:39
-udocker pull   busybox
-udocker pull   iscampos/openqcd
-udocker images
+* `~/.local/opt/udocker` for the program
+* `~/.local/bin/udocker` as a launcher symlink
+* `~/.udocker` for engines, images and containers, created on first use
+
+The installer refuses to run as root and exits with an error. Running the
+installer again replaces the program tree and leaves the data alone. If
+`~/.local/bin` is missing from `PATH`, the installer prints a warning. To
+uninstall, remove the program and the launcher; `~/.udocker` can be deleted
+separately when you no longer need the images and containers.
+
+`setup.py` is not a setuptools package, so `pip install` does not install
+this checkout.
+
+GitHub Actions builds standalone binary archives in `rockylinux:9`
+containers for x86_64 and aarch64 (glibc 2.34 or newer):
+
+```text
+udocker-<version>-linux-x86_64.tar.gz
+udocker-<version>-linux-aarch64.tar.gz
 ```
 
-Pull from a registry other than dockerhub.
+Each archive contains a single executable `udocker`: extract it and
+run `./udocker`. It bundles the Python interpreter and modules, while
+engines are still downloaded into `~/.udocker` on first use. The
+one-file binary unpacks its runtime into `$TMPDIR` (default `/tmp`) on
+every start; on hosts where `/tmp` is `noexec`, point `TMPDIR` at an
+executable directory. See `.github/workflows/binary-release.yml`.
+
+## Quick start
+
+Pull an image and run a one-off command:
 
 ```bash
-udocker search  quay.io/bio
-udocker search  --list-tags  quay.io/biocontainers/scikit-bio
-udocker pull    quay.io/biocontainers/scikit-bio:0.2.3--np112py35_0
-udocker images
+udocker pull busybox
+udocker run --rm busybox echo hello
 ```
 
-Pull a different architecture such as arm64 instead of amd64.
+`pull` prints docker's layer transcript, ending with `Digest:` and `Status:`.
+`run` creates a container from the image, executes the command, and `--rm`
+deletes the container when it exits.
+
+Run a container in the background, then look at it and clean up:
 
 ```bash
-udocker manifest inspect centos/centos8
-udocker pull --platform=linux/arm64 centos/centos8
-udocker tag centos/centos8  mycentos/centos8:arm64
+udocker run -d --name web busybox sh -c 'while true; do date; sleep 5; done'
+udocker ps
+udocker logs web
+udocker exec web echo inside
+udocker stop web
+udocker rm web
 ```
 
-Create a container from a pulled image, assign a name to the created
-container and run it. A created container can be run multiple times
-until it is explicitly removed. Files modified or added to the container
-remain available across executions until the container is removed.
+`ps` shows running containers; add `-a` for the stopped ones. Container ids
+are 64 hex characters: 12 in tables, full in `inspect`, `--no-trunc` and
+JSON, and any unique prefix resolves. Lifecycle commands print the argument
+you typed.
 
-```bash
-udocker create --name=myfed  fedora:29
-udocker run  myfed  cat /etc/redhat-release
+A compose project:
+
+```yaml
+# compose.yaml
+services:
+  app:
+    image: busybox
+    command: sh -c 'echo up; sleep 60'
 ```
 
-The three steps of pulling, creating and running can be also achieved
-in a single command, however this will be much slower for multiple
-invocations of the same container, as a new container will be created
-for each invocation. This approach will also consume more storage space.
-The following example creates a new container for each invocation.
-
 ```bash
-udocker run  fedora:29  cat /etc/redhat-release
+udocker compose up -d
+udocker compose ps
+udocker compose logs app
+udocker compose down
 ```
 
-Execute mounting the host /home/u457 into the container directory /home/cuser.
-Notice that you can "mount" any host directory inside the container.
-Depending on the execution mode the "mount" is implemented differently and
-may have restrictions.
+Build an image from a Dockerfile:
 
 ```bash
-udocker run -v /home/u457:/home/cuser -w /home/user myfed  /bin/bash
-udocker run -v /var -v /proc -v /sys -v /tmp  myfed  /bin/bash
+cat > Dockerfile <<'EOF'
+FROM busybox
+RUN echo hello > /hello
+CMD ["cat", "/hello"]
+EOF
+udocker build -t example/hello .
+udocker run --rm example/hello
 ```
 
-Place a script in your host /tmp and execute it in the container. Notice
-that the behavior of `--entrypoint` changed from the previous versions
-for better compatibility with docker.
+## Docker compatibility
+
+Docker's command groups are accepted with their docker spelling. Each group
+command maps to a udocker command:
 
 ```bash
-udocker run  -v /tmp  --entrypoint="" myfed  /bin/bash -c 'cd /tmp; ./myscript.sh'
-
-udocker run  -v /tmp  --entrypoint=/bin/bash  myfed  -c 'cd /tmp; ./myscript.sh'
+udocker container ls -a
+udocker image ls --digests
+udocker volume ls
+udocker network ls
+udocker system df
 ```
 
-Execute mounting the host /var, /proc, /sys and /tmp in the same container
-directories. Notice that the content of these container directories will
-be obfuscated by the host files.
+`udocker <command> --help` prints a docker-layout page: a `Usage:` line, a
+description, aliases and an aligned options list. Pages are generated from
+the command docstrings, so an option cannot appear on a page the parser does
+not read.
 
-```bash
-udocker run -v /var -v /proc -v /sys -v /tmp  myfed  /bin/bash
+Argument counts are checked before any repository or tool installation.
+Errors read like docker's:
+
+```console
+$ udocker exec
+udocker: 'udocker exec' requires at least 2 arguments
+$ udocker run --definitely-not-a-flag busybox true
+unknown flag: --definitely-not-a-flag
 ```
 
-Install software inside the container.
+Exit codes are 0 for success, 1 for a command or runtime failure, and 125
+for a usage error such as an unknown flag.
 
-```bash
-udocker run  --user=root myfed  yum install -y firefox pulseaudio gnash-plugin
+Every option on an implemented page is handled in one of three ways: read
+and implemented, dropped as a documented no-op such as `--log-driver` or
+`--quiet` on pages where it has no effect, or refused with an explicit
+rootless reason:
+
+```console
+$ udocker run --privileged busybox true
+Error: --privileged: privileges and capabilities need root
+$ udocker images --tree
+Error: --tree: multi-platform image trees need manifest lists; udocker images are single-platform
 ```
 
-Run as some user. The usernames should exist in the container.
+Compatibility is measured against docker 29.9.3 and compose 5.7.0. The
+fork's feature-parity analysis gives 99.5/100, with all 35 must-have features
+done.
+
+## Execution modes
+
+The execution mode decides how the container's chroot-like environment is
+built. Set it per container, replacing `<container>` with a name or id from
+`udocker ps -a`, and check it afterwards:
 
 ```bash
-udocker run --user 1000:1001  myfed  /bin/id
-udocker run --user root   myfed  /bin/id
-udocker run --user jorge  myfed  /bin/id
+udocker setup --execmode=R1 <container>
+udocker setup <container>
 ```
 
-Running Firefox.
+`udocker setup <container>` prints `execmode:` and `nvidiamode:`. The default
+comes from `UDOCKER_DEFAULT_EXECUTION_MODE` when set; otherwise from the
+architecture: P1 on x86, x86_64 and arm64, P2 on arm, and R1 on ppc64le and
+on unknown architectures.
+
+| Mode | Mechanism                                                     |
+| ---- | ------------------------------------------------------------- |
+| P1   | PRoot with seccomp filtering                                  |
+| P2   | PRoot without seccomp                                         |
+| F1   | fakechroot through direct loader invocation                   |
+| F2   | fakechroot with a protected environment and modified`ld.so` |
+| F3   | fakechroot with ELF headers patched in the container          |
+| F4   | like F3, plus dynamic patching of newly created executables   |
+| R1   | rootless runc, or crun when runc is absent                    |
+| R2   | PRoot root emulation on top of runc                           |
+| R3   | like R2, with PRoot acceleration disabled                     |
+| S1   | Singularity or Apptainer from`PATH`                         |
+
+R modes need a kernel with unprivileged user namespaces. S1 needs a host
+installation of Singularity or Apptainer; udocker does not ship it.
+Fakechroot containers are tied to their absolute path on the host, so convert
+back to a P mode before moving the repository.
+
+## Features
+
+### Containers
+
+`create`, `run`, `start`, `stop`, `restart`, `kill`, `pause`, `unpause`,
+`wait`, `rename`, `rm` and `prune` cover the lifecycle, including detached
+`run -d` in every execution mode. `ps` takes docker's filters (`status`,
+`name`, `id`, `ancestor`), `--format` Go templates or JSON, `-q`,
+`--no-trunc` and `-s`. `inspect` prints docker-shaped JSON, accepts
+`--format`, and returns `[]` plus `Error: No such object: x` for a missing
+object.
+
+`logs`, `attach`, `top`, `stats`, `diff`, `cp`, `commit` and `history`
+expose the container without a daemon. `commit` prints `sha256:<id>`. Exited
+containers keep their filesystem until `rm`.
+
+### Images
+
+`pull` and `push` use the registry v2 API; `search`, `login` and `logout`
+handle the index and authentication. `pull` prints docker's per-layer
+transcript; `pull -q` prints only the digest. Pulled images record their
+digest, shown by `images --digests`, `inspect --format '{{.RepoDigests}}'`
+and JSON output.
+
+`images` has `--format`, `--digests`, `-q` and `--no-trunc`. `save` writes
+docker archives and `load` reads docker archives and OCI layouts; `import`
+and `export` handle root filesystem tarballs; `tag`, `rmi`, `verify` and
+`history` complete the local image side. `manifest` can inspect, create,
+annotate, push and remove manifest lists.
+
+### Build
+
+`udocker build` parses multi-stage Dockerfiles (`FROM ... AS`, `COPY --from`)
+and produces one diff layer per instruction, with whiteouts for deleted
+files. Supported flags include `-t/--tag`, `-f/--file`, `--build-arg`,
+`--target`, `--cache-from`, `--no-cache`, `--iidfile`, `--platform` and
+`--name`. `RUN` uses the container's current execution mode. `ADD` downloads
+remote URLs but does not unpack remote archives.
+
+### Compose
+
+`udocker compose` implements `up`, `down`, `create`, `start`, `stop`,
+`restart`, `kill`, `pause`, `unpause`, `rm`, `ps`, `logs`, `config`, `build`,
+`pull`, `push`, `scale`, `run`, `exec`, `watch`, and the smaller commands
+(`images`, `top`, `port`, `cp`, `commit`, `export`, `events`, `wait`,
+`stats`, `volumes`, `version`). Services start detached through the
+supervisor in every execution mode, containers are named
+`<project>_<service>_<replica>`, and `depends_on`, profiles,
+`deploy.replicas` and `--scale` are honored. Port ranges and IPv6 literals
+work in compose files. With plain or JSON progress, pull events are printed
+per layer. `config` prints the normalized project the way compose v2 does, in
+YAML or, with `--format json`, JSON.
+
+`attach`, `bridge` and `publish` are not applicable to rootless udocker and
+fail with an explicit message.
+
+### Volumes and networks
+
+Named and anonymous volumes are supported: `volume create`, `ls`, `inspect`,
+`rm` and `prune`, `-v name:/path` and `-v /path` on the command line, and
+`volumes:` in compose files. `volume prune` removes anonymous volumes by
+default and named ones only with `--all`, matching docker.
+
+Networks are limited to what a rootless process can build: the host stack.
+`network ls` takes docker's filters and `-q`, and `network inspect` prints a
+network's metadata. `network create`, `connect`, `disconnect` and `rm` are
+refused because bridge and overlay networks need root.
+
+### Run options
+
+`run` and `create` accept the docker options that have a rootless
+equivalent:
+
+* `-v/--volume`, `--mount`, `--volumes-from`, `--tmpfs`, `--shm-size`
+* `-e/--env`, `--env-file`, `--hostenv`, `--hostauth`, `--containerauth`
+* `-p/--publish` and `-P/--publish-all`; host and container ranges must have
+  the same length, and an explicit host address including IPv6 needs an F, R
+  or S mode (P modes only remap ports)
+* `-u/--user`, `-w/--workdir`, `--bindhome`, `--name`, `--hostname`,
+  `--add-host`, `--dns`, `--dns-search`
+* `--gpus all` through the NVIDIA runtime, and `--runtime=nvidia` or
+  `--runtime=runc` (which switches the container to R1)
+* `--cap-drop`, `--read-only`, `--security-opt no-new-privileges`;
+  `--device` needs an R mode
+* `--ipc`, `--pid`, `--uts`: honored in R modes, with an explicit warning
+  in P, F and S modes
+* `-m/--memory`, `--cpus`, `-c/--cpu-shares`, `--cpu-period`,
+  `--cpu-quota`, `--pids-limit`, `--ulimit`: enforced through rlimits,
+  `nice` and `prlimit`; there are no cgroups
+* `-d/--detach`, `--rm`, `--cidfile`, restart policies and healthcheck
+  options
+
+`update` applies the same resource limits to an existing container;
+`update --memory-swap -1` matches docker's unlimited swap.
+
+## Limitations and rootless scope
+
+Root privileges are never available, and the chroot-like environment is not a
+security boundary.
+
+* **Network:** containers share the host network stack. There are no bridge
+  or overlay networks, and compose services do not resolve each other by
+  name. Custom networks are refused with a reason.
+* **Privileges:** no `--privileged`, no `--cap-add`, no host devices outside
+  R modes, no cgroup limits, no changing the system time, routing tables,
+  firewall rules or network interfaces. `mount` and `su` do not work.
+* **Ports:** host ports below 1024 need root and are refused. Container
+  ports below 1024 can only be published in P modes.
+* **Daemon features:** no docker daemon API or socket, no swarm, no buildx,
+  no plugins. `events` streams repository state, not a daemon event bus.
+* **Compose:** the progress block has no Network rows, and tty progress
+  keeps no per-layer rows or byte-size counters; plain and JSON progress
+  print one event per layer.
+* **Image trees:** `images --tree` is refused because manifest lists are not
+  modeled.
+* **Modes:** F1–F4 and S1 are covered by unit tests rather than live runs.
+  P1 and R1 were smoke-tested on x86_64.
+* **Debugging:** `strace` and debuggers do not work under PRoot because the
+  debuggers and PRoot use the same tracing mechanism.
+
+If a container needs a capability from this list, run it under docker or
+another system with real privileges.
+
+## Requirements
+
+* Linux. The fork is developed and tested on x86_64.
+* Python 3.8 or newer.
+* A writable `HOME` directory.
+* The `curl` executable is optional: image and tool downloads use
+  Python's standard library; curl is used instead when
+  `UDOCKER_USE_CURL_EXECUTABLE` is set or a SOCKS proxy is configured.
+* For R modes: a kernel with unprivileged user namespaces. The tools install
+  `runc`.
+* For S1: Singularity or Apptainer installed on the host.
+* For `--gpus all`: NVIDIA drivers on the host.
+
+Root is not a requirement. It is refused.
+
+## Tests
+
+The unit suite has 1048 tests across 72 files, all passing on x86_64. The
+tests use `unittest` and share process-global configuration, so run each file
+in its own process against a scratch home:
 
 ```bash
-udocker run --bindhome --hostauth --hostenv \
-   -v /sys -v /proc -v /var/run -v /dev --user=jorge --dri myfed  firefox
-```
-
-Change execution engine mode from PRoot to Fakechroot and run.
-
-```bash
-udocker setup  --execmode=F3  myfed
-
-udocker run --bindhome --hostauth --hostenv \
-   -v /sys -v /proc -v /var/run -v /dev --user=jorge --dri myfed  firefox
-```
-
-Change execution engine mode to accelerated PRoot.
-
-```bash
-udocker setup  --execmode=P1  myfed
-```
-
-Change execution engine to runc.
-
-```bash
-udocker setup  --execmode=R1  myfed
-```
-
-Change execution engine to Singularity. Requires the availability of
-Singularity in the host system.
-
-```bash
-./udocker setup  --execmode=S1  myfed
-```
-
-Install software running as root emulation in Singularity:
-
-```bash
-udocker setup  --execmode=S1  myfed
-udocker run  --user=root myfed  yum install -y firefox pulseaudio gnash-plugin
-```
-
-Change execution to enable nvidia ready applications. Requires that
-the nvidia drivers are installed in the host system.
-
-```bash
-udocker setup  --nvidia  mytensorflow
+mkdir -p /tmp/udocker-tests
+for test in tests/unit/test_*.py; do
+    PYTHONPATH=. HOME=/tmp/udocker-tests python3 "$test" || exit 1
+done
 ```
 
 ## Security
 
-By default udocker via PRoot offers the emulation of the root user. This
-emulation mimics a real root user (e.g getuid will return 0). This is just
-an emulation no root privileges are involved. This feature makes possible
-the execution of some tools that do not require actual privileges but which
-refuse to work if the username or id are not root or 0. This enables for
-instance software installation using rpm, yum or dnf inside the container.
+PRoot and fakechroot provide root emulation: inside the container `getuid`
+returns 0, and package managers that refuse to run as a normal user work. No
+real privileges are involved. The user and group ids are emulated, so do not
+confuse this with a sandbox.
 
-udocker does not offer robust isolation features such as the ones offered
-by docker. Therefore if the containers content is not trusted then these
-containers should not be executed with udocker as they will run inside the
-user environment. For this reason udocker should not be run by privileged
-users.
+udocker does not offer docker's isolation. A container runs with your uid and
+can read and write what you can. Do not run container images you do not trust
+with it. Use docker when the image is untrusted.
 
-Container images and filesystems will be unpacked and stored in the user
-home directory under `$HOME/.udocker` or other location of choice. Therefore
-the containers data will be subjected to the same filesystem protections as
-other files owned by the user. If the containers have sensitive information
-the files and directories should be adequately protected by the user.
+Images and container filesystems live under `$HOME/.udocker` and inherit the
+permissions of your account. Protect that directory if the images carry
+sensitive data.
 
-udocker does not require privileges and runs under the identity of the user
-invoking it. Users can downloaded udocker and execute it without requiring
-system administrators intervention.
-
-udocker also provides execution with runc, crun and Singularity, these modes
-make use of rootless namespaces and enable a normal user to execute as root
-with the limitations that apply to user namespaces and to these tools.
-
-When executed by normal unprivileged users, udocker limits privilege
-escalation issues since it does not use or require system privileges.
-
-## General Limitations
-
-Since root privileges are not involved any operation that really
-requires such privileges will not be possible. The following  are
-examples of operations that are not possible:
-
-* accessing host protected devices and files
-* listening on TCP/IP privileged ports (range below 1024)
-* mount file-systems
-* the su command will not work
-* change the system time
-* changing routing tables, firewall rules, or network interfaces
-
-If the containers require such privilege capabilities then docker
-should be used instead.
-
-udocker is not meant to create containers. Creation of containers
-is better performed using docker and dockerfiles.
-
-udocker does not provide all the docker features, and is not intended
-as a docker replacement.
-
-udocker is mainly oriented at providing a run-time environment for
-containers execution in user space. udocker is particularly suited to
-run user applications encapsulated in docker containers.
-
-Debugging or using strace with the PRoot engine will not work as both
-the debuggers and PRoot use the same tracing mechanism.
-
-## Execution mode specific limitations
-
-udocker offers multiple execution modes leveraging several external tools
-such as PRoot (P mode), Fakechroot (F mode), runC (R mode), crun (R mode)
-and Singularity (S mode).
-
-When using execution Fakechroot modes such as F2, F3 and F4 the created
-containers cannot be moved across hosts. In this case convert back to a Pn
-mode before transfer.
-This is not needed if the hosts are part of an homogeneous cluster where
-the mount points and directory structure is the same. This limitation
-applies whenever the absolute realpath to the container directory changes.
-
-The default accelerated mode of PRoot (mode P1) may exhibit problems in Linux
-kernels above 4.0 due to kernel changes and upstream issues, in this case use
-mode P2 or any of the other execution modes.
-
-```bash
-./udocker setup  --execmode=P2  my-container-id
-```
-
-The Fakechroot modes (Fn modes) require shared libraries compiled against
-the libc shipped with the container. udocker provides these libraries for
-several Linux distributions, these shared libraries are installed by
-udocker under:
-
-```bash
-$HOME/.udocker/lib/libfakechroot-*
-```
-
-The runc and crun modes (R modes) require a kernel with user namespaces enabled.
-
-The singularity mode (S mode) requires the availability of Singularity in
-the host system. Singularity is not shipped with udocker.
-
-## Metadata generation
-
-The `codemeta.json` metadata file was initially generated with `codemetapy`
-package:
-
-```bash
-codemetapy udocker --with-orcid --affiliation "LIP Lisbon" \
-  --buildInstructions "https://https://github.com/indigo-dc/udocker/blob/master/docs/installation_manual.md#3-source-code-and-build" \
-  --citation "https://doi.org/10.1016/j.cpc.2018.05.021" \
-  --codeRepository "https://github.com/indigo-dc/udocker" \
-  --contIntegration "https://jenkins.eosc-synergy.eu/job/indigo-dc/job/udocker/job/master/" --contributor "Mario David" \
-  --copyrightHolder "LIP"  --copyrightYear "2016" --creator "Jorge Gomes" \
-  --dateCreated "2021-05-26" --maintainer "Jorge Gomes" \
-  --readme "https://github.com/indigo-dc/udocker/blob/master/README.md" \
-  --referencePublication "https://doi.org/10.1016/j.cpc.2018.05.021" \
-  --releaseNotes "https://github.com/indigo-dc/udocker/blob/master/changelog" \
-  -O codemeta.json
-```
-
-Further updates may be needed to add the correct values in the metadata file.
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md). Do not open
+a public issue for a security problem.
 
 ## Contributing
 
-See: [Contributing](CONTRIBUTING.md)
+Development happens on `master-fork` in this fork; open issues and pull
+requests there. [CONTRIBUTING.md](CONTRIBUTING.md) still describes the
+upstream project's branches and its Python 2 era, but the ground rules
+apply: keep the code portable, add unit tests, and check changes with pylint.
+Features that require root or a daemon are out of scope for this fork.
 
 ## Citing
 
-See: [Citing](CITING.md)
-
-When citing udocker please use the following:
+See [CITING.md](CITING.md). When citing udocker please use:
 
 * Jorge Gomes, Emanuele Bagnaschi, Isabel Campos, Mario David,
   Luís Alves, João Martins, João Pina, Alvaro López-García, Pablo Orviz,
   Enabling rootless Linux Containers in multi-user environments: The udocker
   tool, Computer Physics Communications, Available online 6 June 2018,
-  ISSN 0010-4655, <https://doi.org/10.1016/j.cpc.2018.05.021>
+  ISSN 0010-4655, [https://doi.org/10.1016/j.cpc.2018.05.021](https://doi.org/10.1016/j.cpc.2018.05.021)
 
 ## Licensing
 
-Redistribution, commercial use and code changes must regard all licenses
-shipped with udocker. These include the [udocker license](LICENSE) and the
-individual licences of the external tools and libraries packaged for use
-with udocker. For further information see the
-[software licenses section](https://indigo-dc.github.io/udocker/installation_manual.html#62-software-licenses)
-of the installation manual.
+udocker is distributed under the Apache License 2.0; see [LICENSE](LICENSE).
+Redistribution, commercial use and code changes must also regard the
+licenses of the external tools and libraries packaged with udocker.
 
 ## Acknowledgements
 
-* Docker <https://www.docker.com/>
-* PRoot <https://proot-me.github.io/>
-* Fakechroot <https://github.com/dex4er/fakechroot/wiki>
-* Patchelf <https://github.com/NixOS/patchelf>
-* runC <https://runc.io/>
-* crun <https://github.com/containers/crun>
-* Singularity <https://www.sylabs.io/>
-* Open Container Initiative <https://www.opencontainers.org/>
-* INDIGO DataCloud <https://www.indigo-datacloud.eu>
-* DEEP-Hybrid-DataCloud <https://deep-hybrid-datacloud.eu>
-* EOSC-hub <https://eosc-hub.eu>
-* EGI-ACE <https://www.egi.eu/projects/egi-ace/>
-* EOSC-Synergy <https://www.eosc-synergy.eu/>
-* DT-Geo <https://dtgeo.eu/>
+* Docker [https://www.docker.com/](https://www.docker.com/)
+* PRoot [https://proot-me.github.io/](https://proot-me.github.io/)
+* Fakechroot [https://github.com/dex4er/fakechroot/wiki](https://github.com/dex4er/fakechroot/wiki)
+* Patchelf [https://github.com/NixOS/patchelf](https://github.com/NixOS/patchelf)
+* runC [https://runc.io/](https://runc.io/)
+* crun [https://github.com/containers/crun](https://github.com/containers/crun)
+* Singularity [https://www.sylabs.io/](https://www.sylabs.io/)
+* Open Container Initiative [https://www.opencontainers.org/](https://www.opencontainers.org/)
+* INDIGO DataCloud [https://www.indigo-datacloud.eu](https://www.indigo-datacloud.eu)
+* DEEP-Hybrid-DataCloud [https://deep-hybrid-datacloud.eu](https://deep-hybrid-datacloud.eu)
+* EOSC-hub [https://eosc-hub.eu](https://eosc-hub.eu)
+* EGI-ACE [https://www.egi.eu/projects/egi-ace/](https://www.egi.eu/projects/egi-ace/)
+* EOSC-Synergy [https://www.eosc-synergy.eu/](https://www.eosc-synergy.eu/)
+* DT-Geo [https://dtgeo.eu/](https://dtgeo.eu/)
 * LIP [https://www.lip.pt](https://www.lip.pt/?section=home&page=homepage&lang=en)
 * INCD [https://www.incd.pt](https://www.incd.pt/?lang=en)
 
@@ -465,7 +423,7 @@ This work was performed in the framework of the H2020 project INDIGO-Datacloud
 (Horizon 2020) under Grant number 777536, DEEP-Hybrid-DataCloud
 (Horizon 2020) under Grant number 777435, DT-Geo (Horizon Europe) under Grant
 number 101058129. Software Quality Assurance is performed with the support of
-by the project EOSC-Synergy (Horizon 2020).
-The authors wish to acknowleadge the support of INCD-Infraestrutura Nacional de
+the project EOSC-Synergy (Horizon 2020).
+The authors wish to acknowledge the support of INCD-Infraestrutura Nacional de
 Computação Distribuída (funded by FCT, P2020, Lisboa2020, COMPETE and FEDER
 under the project number 22153-01/SAICT/2016).

@@ -28,7 +28,6 @@ class LocalRepositoryTestCase(TestCase):
         Config().conf['reposdir'] = ""
         Config().conf['layersdir'] = ""
         Config().conf['containersdir'] = ""
-        Config().conf['homedir'] = "/home/u1"
 
     def tearDown(self):
         pass
@@ -45,7 +44,6 @@ class LocalRepositoryTestCase(TestCase):
         self.assertTrue(lrepo.containersdir)
         self.assertTrue(lrepo.bindir)
         self.assertTrue(lrepo.libdir)
-        self.assertTrue(lrepo.homedir)
         self.assertEqual(lrepo.topdir, UDOCKER_TOPDIR)
         self.assertEqual(lrepo.cur_repodir, "")
         self.assertEqual(lrepo.cur_tagdir, "")

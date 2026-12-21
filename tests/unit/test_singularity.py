@@ -128,7 +128,7 @@ class SingularityEngineTestCase(TestCase):
         sing.opt['netcoop'] = False
         sing.opt['portsmap'] = True
         sing._run_invalid_options()
-        self.assertTrue(mock_msg.called)
+        self.assertFalse(mock_msg.called)
 
     @patch.object(SingularityEngine, '_has_option')
     @patch('udocker.engine.singularity.NixAuthentication')
@@ -187,8 +187,9 @@ class SingularityEngineTestCase(TestCase):
     @patch.object(SingularityEngine, 'select_singularity')
     @patch.object(SingularityEngine, '_make_container_directories')
     @patch.object(SingularityEngine, '_run_invalid_options')
+
     @patch.object(SingularityEngine, '_run_init')
-    @patch('udocker.engine.singularity.subprocess.call')
+    @patch.object(SingularityEngine, '_exec_command')
     @patch('udocker.engine.singularity.Unique.uuid')
     @patch('udocker.engine.singularity.FileBind')
     @patch('udocker.engine.singularity.os.path.isdir')
@@ -227,6 +228,41 @@ class SingularityEngineTestCase(TestCase):
         sing.opt["cmd"] = [""]
         status = sing.run("CONTAINERID")
         self.assertEqual(status, 0)
+
+
+    @patch.object(SingularityEngine, '_get_volume_bindings')
+    @patch.object(SingularityEngine, '_exec_command')
+    @patch.object(SingularityEngine, '_make_container_directories')
+    @patch.object(SingularityEngine, 'select_singularity')
+    @patch.object(SingularityEngine, '_run_init')
+    def test_09_exec_command(self, mock_rinit, mock_selsing, mock_dirs,
+                             mock_call, mock_binds):
+        """Test09 SingularityEngine().exec_command()."""
+        sing = SingularityEngine(self.local, self.xmode)
+        sing.executable = "/bin/apptainer"
+        sing.container_root = "/root"
+        sing.container_id = "CONTAINERID"
+        sing.opt["cmd"] = [""]
+        sing.opt["cwd"] = ""
+        mock_binds.return_value = ["-B", "/home:/home"]
+        mock_rinit.return_value = False
+        self.assertEqual(sing.exec_command("CONTAINERID", ["/bin/sh"]), 2)
+
+        mock_rinit.return_value = "_exec"
+        mock_dirs.return_value = None
+        mock_selsing.return_value = None
+        mock_call.return_value = 0
+        status = sing.exec_command("CONTAINERID", ["/bin/echo", "hi"],
+                                   cwd="/w", env_vars=["A=1"])
+        self.assertEqual(status, 0)
+        cmd_l = mock_call.call_args[0][0]
+        self.assertEqual(cmd_l[0], "/bin/apptainer")
+        self.assertIn("exec", cmd_l)
+        self.assertIn("--pwd", cmd_l)
+        self.assertIn("/w", cmd_l)
+        self.assertEqual(cmd_l[-2:], ["/root", "/bin/echo", "hi"][-2:])
+        self.assertIn("-B", cmd_l)
+        self.assertEqual(sing.opt["cmd"], ["/bin/echo", "hi"])
 
 
 if __name__ == '__main__':

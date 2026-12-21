@@ -44,6 +44,10 @@ class UenvIterator(object):
 
         self._index = 0
 
+    def __iter__(self):
+        """Iterator protocol: an iterator returns itself"""
+        return self
+
     def __next__(self):
         """Python 3 next (key, value) of environment"""
         if self._index < len(self._keys):

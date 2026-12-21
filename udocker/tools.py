@@ -7,6 +7,7 @@ import tarfile
 import random
 import json
 import stat
+import hashlib
 
 from udocker import __version__
 from udocker.genstr import is_genstr
@@ -14,6 +15,17 @@ from udocker.config import Config
 from udocker.msg import Msg
 from udocker.utils.curl import GetURL
 from udocker.utils.fileutil import FileUtil
+
+
+def container_hex_id(container_id):
+    """Docker-like deterministic 64 lowercase hex id of a container"""
+    return hashlib.sha256(str(container_id).encode()).hexdigest()
+
+
+def container_short_id(container_id, full=False):
+    """Container id as docker displays it: 12 hex chars or the full 64"""
+    hex_id = container_hex_id(container_id)
+    return hex_id if full else hex_id[:12]
 
 
 def _str(data):

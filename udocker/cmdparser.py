@@ -3,6 +3,14 @@
 
 import string
 
+from udocker.compat import GROUPS
+
+
+# pages where docker stops parsing options at the first argument, because
+# everything after it belongs to the container command
+NON_INTERSPERSED = ("run", "create", "exec", "container run",
+                    "container create", "container exec", "compose")
+
 
 class CmdParser(object):
     """Implements a simple command line parser.
@@ -81,16 +89,67 @@ class CmdParser(object):
                 return (self._get_option(opt_name,
                                          self._argv_split[opt_where],
                                          self._argv_consumed_options[opt_where],
-                                         opt_multiple))
+                                         opt_multiple, opt_where))
 
         return None
+
+    def consume_all(self, opt_where="CMD_OPT"):
+        """Mark every argument of a block as consumed.
+
+        Subcommand dispatchers (e.g. compose) parse their own arguments;
+        this keeps missing_options() from reporting them as syntax errors.
+        """
+        self._argv_consumed_options[opt_where] = list(
+            range(len(self._argv_split[opt_where])))
+
+    def command_args(self):
+        """Return the command block tokens exactly as written"""
+        return list(self._argv_split["CMD_OPT"])
+
+    def move_options_front(self, options, opt_where="CMD_OPT"):
+        """Move the given options before the parameters of one block
+
+        docker accepts flags after the arguments for some commands
+        (`docker manifest annotate LIST IMAGE --arch=amd64`), while the
+        getters stop at the first parameter.  Only the options the caller
+        names are moved; options maps the spelling to True when it takes a
+        separate value.  Call it before the options are read: positions
+        already consumed are not remapped.  Returns the reordered block.
+        """
+        block = self._argv_split[opt_where]
+        moved = []
+        rest = []
+        pos = 0
+        while pos < len(block):
+            token = block[pos]
+            name = token.split("=", 1)[0]
+            if name in options:
+                moved.append(token)
+                pos += 1
+                if (options[name] and "=" not in token and pos < len(block)
+                        and not block[pos].startswith("-")):
+                    moved.append(block[pos])
+                    pos += 1
+                continue
+            rest.append(token)
+            pos += 1
+        self._argv_split[opt_where] = moved + rest
+        return self._argv_split[opt_where]
 
     def declare_options(self, opts_string, opt_where="CMD_OPT"):
         """Declare in advance options that are part of the command line
         """
         pos = 0
         opt_list = self._argv_split[opt_where]
+        consumed = self._argv_consumed_options[opt_where]
+        interspersed = (opt_where != "CMD_OPT" or
+                        self.command_page() not in NON_INTERSPERSED)
         while pos < len(opt_list):
+            if pos in consumed:
+                pos += 1
+                continue
+            if not interspersed and not opt_list[pos].startswith('-'):
+                break
             for opt_name in opts_string.strip().split():
                 if opt_name.endswith('='):
                     if opt_list[pos].startswith(opt_name):
@@ -107,11 +166,26 @@ class CmdParser(object):
                     self._argv_consumed_options[opt_where].append(pos)
             pos += 1
 
-    def _get_option(self, opt_name, opt_list, consumed, opt_multiple):
+    def command_page(self):
+        """The docker command page of this line, e.g. container run"""
+        command = self._argv_split["CMD"]
+        if command in GROUPS:
+            for token in self._argv_split["CMD_OPT"]:
+                if token and not token.startswith("-"):
+                    return command + " " + token
+                break
+        return command
+
+    def _get_option(self, opt_name, opt_list, consumed, opt_multiple,
+                    opt_where="CMD_OPT"):
         """Get command line options such as: -x -x= --x --x=
         The options may exist in the first and third part of the udocker
-        command line.
+        command line. Docker accepts options after positional arguments
+        for most commands, but stops at the first one for run/create/exec
+        where everything after it is the container command.
         """
+        interspersed = (opt_where != "CMD_OPT" or
+                        self.command_page() not in NON_INTERSPERSED)
         all_args = []
         pos = 0
         list_len = len(opt_list)
@@ -120,7 +194,10 @@ class CmdParser(object):
             if ((not opt_list[pos].startswith('-')) and
                     (pos < 1 or (pos not in consumed and not
                                  opt_list[pos-1].endswith('=')))):
-                break        # end of options and start of arguments
+                if not interspersed:
+                    break    # end of options and start of arguments
+                pos += 1
+                continue
 
             if opt_name.endswith('='):
                 if opt_list[pos].startswith(opt_name):
@@ -166,8 +243,11 @@ class CmdParser(object):
             if opt_list[pos] == "-":
                 skip_opts = False
 
-            if not (skip_opts and
-                    (opt_list[pos].startswith('-') or pos in consumed)):
+            if pos in consumed:      # value or flag of an option
+                pos += 1
+                continue
+
+            if not (skip_opts and opt_list[pos].startswith('-')):
                 skip_opts = False
                 param_num += 1
                 if opt_name[1:] == str(param_num):

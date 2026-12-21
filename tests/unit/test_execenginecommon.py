@@ -3,9 +3,11 @@
 udocker unit tests: ExecutionEngineCommon
 """
 
+import os
+import sys
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
-from udocker.engine.base import ExecutionEngineCommon
+from udocker.engine.base import ExecutionEngineCommon, _READONLY_WRAPPER
 from udocker.utils.uenv import Uenv
 from udocker.config import Config
 import collections
@@ -78,32 +80,30 @@ class ExecutionEngineCommonTestCase(TestCase):
         self.assertTrue(status)
         self.assertTrue(mock_hinfocmd.called)
 
+    @patch.object(ExecutionEngineCommon, '_check_volumes', return_value=True)
+    @patch.object(ExecutionEngineCommon, '_setup_hosts', return_value=True)
+    @patch.object(ExecutionEngineCommon, '_setup_resolv_conf',
+                  return_value=True)
+    def test_02a_sysdirs_bindings(self, mock_resolv, mock_hosts,
+                                  mock_check):
+        """Test02a host /dev /proc /sys are host:host bindings, not volumes"""
+        Config.conf['sysdirs_list'] = ("/dev", "/proc", "/sys")
+        Config.conf['dri_list'] = ("/dev/dri",)
+        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        ex_eng.opt["vol"] = ["/data:/data"]
+        ex_eng.opt["dri"] = True
+        self.assertTrue(ex_eng._set_volume_bindings())
+        self.assertEqual(ex_eng.opt["vol"],
+                         ["/data:/data", "/dev:/dev", "/proc:/proc",
+                          "/sys:/sys", "/dev/dri:/dev/dri"])
+        self.assertTrue(mock_check.called)
+
     def test_03__get_portsmap(self):
         """Test03 ExecutionEngineCommon()._get_portsmap()."""
         ex_eng = ExecutionEngineCommon(self.local, self.xmode)
         ex_eng.opt["portsmap"] = ["1024:1024", "2048:2048"]
         status = ex_eng._get_portsmap()
         self.assertEqual(status, {1024: 1024, 2048: 2048})
-
-    @patch('udocker.engine.base.Msg')
-    @patch('udocker.engine.base.HostInfo')
-    @patch.object(ExecutionEngineCommon, '_get_portsmap')
-    def test_04__check_exposed_ports(self, mock_getports, mock_hinfo, mock_msg):
-        """Test04 ExecutionEngineCommon()._check_exposed_ports()."""
-        mock_msg.level = 0
-        mock_getports.return_value = {22: 22, 2048: 2048}
-        mock_hinfo.uid = 1000
-        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
-        ex_eng.opt["portsexp"] = ("22", "2048/tcp")
-        status = ex_eng._check_exposed_ports()
-        self.assertFalse(status)
-
-        mock_getports.return_value = {22: 22, 2048: 2048}
-        mock_hinfo.uid = 0
-        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
-        ex_eng.opt["portsexp"] = ("22", "2048/tcp")
-        status = ex_eng._check_exposed_ports()
-        self.assertTrue(status)
 
     @patch('udocker.engine.base.FileUtil.find_exec')
     def test_05__set_cpu_affinity(self, mock_findexec):
@@ -212,6 +212,63 @@ class ExecutionEngineCommonTestCase(TestCase):
         ex_eng.opt["vol"].append("/HOSTDIR:/CONTDIR")
         status = ex_eng._check_volumes()
         self.assertTrue(status)
+
+    @patch('udocker.engine.base.FileUtil.find_exec')
+    @patch('udocker.engine.base.Uenv')
+    @patch('udocker.engine.base.Msg')
+    def test_29__command_exists(self, mock_msg, mock_uenv, mock_find):
+        """Test29 a command without the exec bit gives exit code 126."""
+        import tempfile
+        tmpdir = tempfile.mkdtemp()
+        try:
+            mock_msg.level = 0
+            mock_find.return_value = ""
+            mock_uenv.getenv.return_value = "/usr/bin"
+            ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+            ex_eng.opt["env"] = mock_uenv
+            ex_eng.opt["cmd"] = ["tool"]
+            ex_eng.opt["entryp"] = ""
+            ex_eng.container_root = tmpdir
+            self.assertFalse(ex_eng._command_exists("tool"))
+            os.makedirs(os.path.join(tmpdir, "usr", "bin"))
+            with open(os.path.join(tmpdir, "usr", "bin", "tool"), "w"):
+                pass
+            self.assertTrue(ex_eng._command_exists("tool"))
+            self.assertEqual(ex_eng._check_executable(), "")
+            self.assertEqual(ex_eng.exit_code, 126)
+        finally:
+            import shutil
+            shutil.rmtree(tmpdir)
+
+    @patch('udocker.engine.base.Msg')
+    @patch('udocker.engine.base.FileUtil')
+    def test_28__setup_hosts(self, mock_futil, mock_msg):
+        """Test28 ExecutionEngineCommon()._setup_hosts()."""
+        mock_msg.level = 0
+        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        saved = (ex_eng.opt.get("hostname") or "",
+                 list(ex_eng.opt.get("addhost") or []),
+                 list(ex_eng.opt.get("vol") or []),
+                 ex_eng.opt["env"].getenv("HOSTNAME"))
+        try:
+            ex_eng.opt["hostname"] = "myhost"
+            ex_eng.opt["addhost"] = ["db:10.0.0.2"]
+            ex_eng.opt["vol"] = []
+            mock_futil.return_value.mktmp.side_effect = ["/tmp/hosts",
+                                                         "/tmp/hostname"]
+            mock_futil.return_value.putdata.return_value = True
+            self.assertTrue(ex_eng._setup_hosts())
+            self.assertIn("/tmp/hosts:/etc/hosts", ex_eng.opt["vol"])
+            self.assertIn("/tmp/hostname:/etc/hostname", ex_eng.opt["vol"])
+            self.assertEqual(ex_eng.opt["env"].getenv("HOSTNAME"), "myhost")
+        finally:
+            ex_eng.opt["hostname"] = saved[0]
+            ex_eng.opt["addhost"] = saved[1]
+            ex_eng.opt["vol"] = saved[2]
+            if saved[3] is None:
+                ex_eng.opt["env"].unsetenv("HOSTNAME")
+            else:
+                ex_eng.opt["env"].setenv("HOSTNAME", saved[3])
 
     @patch('udocker.engine.base.NixAuthentication.get_home')
     def test_08__get_bindhome(self, mock_gethome):
@@ -347,6 +404,7 @@ class ExecutionEngineCommonTestCase(TestCase):
         ex_eng.container_root = "/containers/123/ROOT"
         status = ex_eng._check_executable()
         self.assertEqual(status, "")
+        self.assertEqual(ex_eng.exit_code, 127)
         self.assertTrue(mock_fufindexe.called)
 
         Config.conf['cmd'] = "/bin/ls"
@@ -358,6 +416,7 @@ class ExecutionEngineCommonTestCase(TestCase):
         ex_eng.container_root = "/containers/123/ROOT"
         status = ex_eng._check_executable()
         self.assertEqual(status, "/containers/123/ROOT//bin/ls")
+        self.assertEqual(ex_eng.exit_code, 0)
 
         Config.conf['cmd'] = "/bin/ls"
         mock_fufindexe.return_value = "/bin/ls"
@@ -398,7 +457,6 @@ class ExecutionEngineCommonTestCase(TestCase):
                                   "ls", "/bin/sh", "vol1", "8443", None]
         ex_eng = ExecutionEngineCommon(self.local, self.xmode)
         ex_eng.opt["nometa"] = False
-        ex_eng.opt["portsexp"] = list()
         status = ex_eng._run_load_metadata("123")
         self.assertEqual(status, ("/x", []))
         self.assertTrue(mock_meta.call_count, 9)
@@ -729,6 +787,7 @@ class ExecutionEngineCommonTestCase(TestCase):
         """Test22 ExecutionEngineCommon()._run_banner()."""
         mock_base.return_value = "ls"
         ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        ex_eng.opt["nobanner"] = False
         ex_eng._run_banner("/bin/bash")
         ex_eng.container_id = "CONTAINERID"
         self.assertTrue(mock_msg.called)
@@ -789,7 +848,6 @@ class ExecutionEngineCommonTestCase(TestCase):
         self.assertEqual(ex_eng.opt["env"].env["USER"], "user1")
 
     @patch('udocker.engine.base.MountPoint')
-    @patch.object(ExecutionEngineCommon, '_check_exposed_ports')
     @patch.object(ExecutionEngineCommon, '_set_volume_bindings')
     @patch.object(ExecutionEngineCommon, '_check_executable')
     @patch.object(ExecutionEngineCommon, '_check_paths')
@@ -799,7 +857,7 @@ class ExecutionEngineCommonTestCase(TestCase):
     def test_27__run_init(self, mock_loadmeta, mock_envcmd,
                           mock_setupuser,
                           mock_chkpaths, mock_chkexec, mock_setvol,
-                          mock_chkports, mock_mpoint):
+                          mock_mpoint):
         """Test27 ExecutionEngineCommon()._run_init()."""
         # mock_getcname.return_value = "cname"
         Config.conf['location'] = ""
@@ -812,7 +870,6 @@ class ExecutionEngineCommonTestCase(TestCase):
         Config.conf['location'] = "/container_dir"
         mock_loadmeta.return_value = ("/container_dir", "dummy",)
         mock_envcmd.return_value = None
-        mock_chkports.return_value = None
         mock_setupuser.return_value = False
         self.local.get_container_name.return_value = "cont_name"
         ex_eng = ExecutionEngineCommon(self.local, self.xmode)
@@ -820,12 +877,10 @@ class ExecutionEngineCommonTestCase(TestCase):
         self.assertEqual(status, "")
         self.assertTrue(mock_envcmd.called)
         self.assertTrue(self.local.get_container_name.called)
-        self.assertTrue(mock_chkports.called)
 
         Config.conf['location'] = "/container_dir"
         mock_loadmeta.return_value = ("/container_dir", "dummy",)
         mock_envcmd.return_value = None
-        mock_chkports.return_value = None
         mock_setupuser.return_value = True
         mock_mpoint.return_value = None
         mock_setvol.return_value = False
@@ -833,14 +888,12 @@ class ExecutionEngineCommonTestCase(TestCase):
         ex_eng = ExecutionEngineCommon(self.local, self.xmode)
         status = ex_eng._run_init("2717add4-e6f6-397c-9019-74fa67be439f")
         self.assertEqual(status, "")
-        self.assertTrue(mock_chkports.called)
         self.assertTrue(mock_mpoint.called)
         self.assertTrue(mock_setvol.called)
 
         Config.conf['location'] = "/container_dir"
         mock_loadmeta.return_value = ("/container_dir", "dummy",)
         mock_envcmd.return_value = None
-        mock_chkports.return_value = None
         mock_setupuser.return_value = True
         mock_mpoint.return_value = None
         mock_setvol.return_value = True
@@ -854,7 +907,6 @@ class ExecutionEngineCommonTestCase(TestCase):
         Config.conf['location'] = "/container_dir"
         mock_loadmeta.return_value = ("/container_dir", "dummy",)
         mock_envcmd.return_value = None
-        mock_chkports.return_value = None
         mock_setupuser.return_value = True
         mock_mpoint.return_value = None
         mock_setvol.return_value = True
@@ -865,6 +917,92 @@ class ExecutionEngineCommonTestCase(TestCase):
         status = ex_eng._run_init("2717add4-e6f6-397c-9019-74fa67be439f")
         self.assertEqual(status, "/bin/ls")
         self.assertTrue(mock_chkexec.called)
+
+    def test_28__readonly_wrap(self):
+        """Test28 --read-only uses a mount namespace in P and F modes"""
+        compile(_READONLY_WRAPPER, "readonly-wrapper", "exec")
+        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        ex_eng.container_root = "/tmp/root"
+        ex_eng.exec_mode = Mock()
+        plain = ["/bin/proot", "-r", "/tmp/root"]
+        self.assertEqual(ex_eng._readonly_wrap(plain), plain)
+
+        ex_eng.opt["readonly"] = True
+        for mode in ("P1", "P2", "F1", "F4"):
+            ex_eng.exec_mode.get_mode.return_value = mode
+            wrapped = ex_eng._readonly_wrap(plain)
+            self.assertEqual(wrapped[:3],
+                             [sys.executable, "-c", _READONLY_WRAPPER])
+            self.assertEqual(wrapped[3:], ["/tmp/root"] + plain)
+
+        for mode in ("R1", "R2", "R3", "S1"):
+            ex_eng.exec_mode.get_mode.return_value = mode
+            self.assertEqual(ex_eng._readonly_wrap(plain), plain)
+
+        from udocker.selfexec import READONLY_MARKER
+        with patch('udocker.selfexec.is_frozen', return_value=True):
+            ex_eng.exec_mode.get_mode.return_value = "P1"
+            wrapped = ex_eng._readonly_wrap(plain)
+        self.assertEqual(wrapped, [sys.executable, READONLY_MARKER,
+                                   "/tmp/root"] + plain)
+
+    @patch('udocker.engine.base.Msg')
+    @patch('udocker.engine.base.ctypes.CDLL')
+    def test_29__no_new_privs(self, mock_cdll, mock_msg):
+        """Test29 no-new-privileges is applied with PR_SET_NO_NEW_PRIVS"""
+        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        ex_eng._no_new_privs()
+        self.assertFalse(mock_cdll.called)
+
+        ex_eng.opt["nonewprivs"] = True
+        mock_cdll.return_value.prctl.return_value = 0
+        ex_eng._no_new_privs()
+        mock_cdll.return_value.prctl.assert_called_once_with(38, 1, 0, 0, 0)
+        self.assertFalse(mock_msg.return_value.out.called)
+
+        mock_cdll.return_value.prctl.return_value = -1
+        ex_eng._no_new_privs()
+        self.assertTrue(mock_msg.return_value.out.called)
+
+    def test_30__anonymous_volumes(self):
+        """Test30 a container path only binding becomes an anonymous volume"""
+        ex_eng = ExecutionEngineCommon(self.local, self.xmode)
+        ex_eng.container_id = "abc123"
+        self.local.create_volume.return_value = True
+        self.local.get_volume_path.side_effect = lambda name: \
+            "/repo/volumes/" + name + "/_data"
+        ex_eng.opt["vol"] = ["/data", "/run:ro", "named:/named", "/host:/h"]
+        self.assertTrue(ex_eng._resolve_named_volumes())
+        first = ex_eng.opt["vol"][0]
+        self.assertTrue(first.startswith("/repo/volumes/"))
+        self.assertTrue(first.endswith("/_data:/data"))
+        name = first.split("/")[3]
+        self.assertEqual(len(name), 64)
+        second = ex_eng.opt["vol"][1]
+        self.assertTrue(second.startswith("/repo/volumes/"))
+        self.assertTrue(second.endswith("/_data:/run:ro"))
+        self.assertEqual(len(second.split("/")[3]), 64)
+        self.assertEqual(ex_eng.opt["vol"][2],
+                         "/repo/volumes/named/_data:/named")
+        self.assertEqual(ex_eng.opt["vol"][3], "/host:/h")
+
+        other = ExecutionEngineCommon(self.local, self.xmode)
+        other.container_id = "abc123"
+        other.opt["vol"] = ["/data"]
+        other._resolve_named_volumes()
+        self.assertEqual(other.opt["vol"][0], first)
+
+        third = ExecutionEngineCommon(self.local, self.xmode)
+        third.container_id = "def456"
+        third.opt["vol"] = ["/data"]
+        third._resolve_named_volumes()
+        self.assertNotEqual(third.opt["vol"][0], first)
+
+        self.local.create_volume.return_value = False
+        broken = ExecutionEngineCommon(self.local, self.xmode)
+        broken.container_id = "abc123"
+        broken.opt["vol"] = ["/data"]
+        self.assertFalse(broken._resolve_named_volumes())
 
 
 if __name__ == '__main__':

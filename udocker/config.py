@@ -13,19 +13,24 @@ else:
 
 class Config(object):
     """Default configuration values for the whole application. Changes
-    to these values should be made via a configuration file read via
-    Config.init() and that can reside in ~/.udocker/udocker.conf
+    to these values should be made via the program configuration file
+    next to setup.py or the per-user one in ~/.udocker/udocker.conf
     """
     conf = {}
     conf['verbose_level'] = 3
-    conf['homedir'] = os.path.expanduser("~") + "/.udocker"
-    conf['topdir'] = conf['homedir']
+    if getattr(sys, "frozen", False):
+        conf['progdir'] = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        conf['progdir'] = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))
+    conf['topdir'] = os.path.expanduser("~") + "/.udocker"
     conf['bindir'] = None
     conf['libdir'] = None
     conf['docdir'] = None
     conf['reposdir'] = None
     conf['layersdir'] = None
     conf['containersdir'] = None
+    conf['volumesdir'] = None
 
     # udocker installation tarball the release is the minimum requirement
     # the actual tarball used in the installation can have a higher version
@@ -156,14 +161,14 @@ class Config(object):
     # Containers execution defaults
     conf['location'] = ""      # run container in this location
 
-    # Curl settings
+    # HTTP settings
     conf['http_proxy'] = ""    # ex. socks5://user:pass@127.0.0.1:1080
     conf['timeout'] = 12       # default timeout (secs)
     conf['download_timeout'] = 30 * 60  # file download timeout (secs)
     conf['ctimeout'] = 6       # default TCP connect timeout (secs)
     conf['http_agent'] = ""
     conf['http_insecure'] = False
-    conf['use_curl_executable'] = ""  # force use of executable
+    conf['use_curl_executable'] = ""  # force the curl executable
 
     # docker hub index
     conf['dockerio_index_url'] = "https://hub.docker.com"
@@ -215,19 +220,17 @@ class Config(object):
 
     def _file_override(self, user_cfile, ignore_keys=None):
         """
-        Override values from config file
+        Override values from the program configuration file, the user
+        configuration file, and the file given on the command line
         """
-        if os.path.exists('/etc/' + Config.conf['config']):
-            self._conf_file_read('/etc/' + Config.conf['config'], ignore_keys)
-
-        cfpath = Config.conf['homedir'] + '/' + Config.conf['config']
+        cfpath = Config.conf['progdir'] + '/' + Config.conf['config']
         if os.path.exists(cfpath):
             self._conf_file_read(cfpath, ignore_keys)
 
-        if Config.conf['topdir'] != Config.conf['homedir']:
-            cfpath = Config.conf['topdir'] + '/' + Config.conf['config']
-            if os.path.exists(cfpath):
-                self._conf_file_read(cfpath, ignore_keys)
+        userdir = os.getenv("UDOCKER_DIR", Config.conf['topdir'])
+        cfpath = userdir + '/' + Config.conf['config']
+        if os.path.exists(cfpath):
+            self._conf_file_read(cfpath, ignore_keys)
 
         if os.path.exists(user_cfile):
             self._conf_file_read(user_cfile, ignore_keys)
@@ -298,6 +301,6 @@ class Config(object):
         Load configuration for a container
         Values should be in the form x = y
         """
-        ignore_keys = ["topdir", "homedir", "reposdir", "layersdir",
+        ignore_keys = ["topdir", "progdir", "reposdir", "layersdir",
                        "containersdir", "location", ]
         self._file_override(user_cfile, ignore_keys)

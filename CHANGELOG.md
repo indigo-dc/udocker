@@ -1,5 +1,37 @@
 # Changelog
 
+## udocker (1.4.0) - 2026-12-11
+
+First release of the sulinivan fork, built on udocker 1.3.17.
+
+* Docker 29 CLI compatibility: command groups, docker style `--help`
+  pages, docker shaped `ps`/`images` output, exit codes and the three
+  outcome policy for flags (supported, rootless alternative, explicit
+  refusal)
+* `udocker compose`: dependency order, health conditions, profiles,
+  `.env` and variable interpolation, `up`/`down`/`ps`/`logs`/`exec`
+* Dockerfile builder with a layer cache, multi-stage builds and
+  build arguments
+* Detached containers under a supervisor: restart policies, health
+  checks, `logs -f`, `exec`, `kill`, `pause`, `cp`, `commit`, `history`
+* Named volumes, registry v2 push, manifest lists, and image
+  `load`/`save` in the flat format written by docker 28 and later
+* Rootless TCP port publishing, `setup.py` installer that keeps
+  everything under `$HOME`, and no daemon, root or setuid
+* HTTP downloads use the Python standard library instead of pycurl; the
+  `curl` executable is optional and kept for SOCKS proxies
+* Frozen-mode child execution and a GitHub Actions workflow building
+  single-file Linux x86_64/aarch64 binaries with baked git build info
+  in Rocky Linux 9 containers
+
+* Repository cleanup: the Travis harness, the old Codespell GitHub
+  Actions workflow, the JOSS paper, the setuptools-only `MANIFEST.in`
+  and `setup.cfg`, the unused tox/pylint configs, `conftest.py`, the
+  dead requirements files, the install tarball scripts with their
+  ansible playbook and the manuals for the upstream tool are removed;
+  the Jenkins SQA pipeline, the flake8/mdl configs, `codemeta.json` and
+  `docs/logo-small.png` stay
+
 ## udocker (1.3.17) - 2024-08-28
 
 * Update docker tools url location

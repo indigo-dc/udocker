@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from io import BytesIO as strio
 from udocker.config import Config
 from udocker.docker import DockerIoAPI
-from udocker.utils.curl import GetURLpyCurl
+from udocker.utils.curl import GetURLurllib
 import collections
 
 collections.Callable = collections.abc.Callable
@@ -86,12 +86,12 @@ class DockerIoAPITestCase(TestCase):
         self.assertTrue(doia.is_repo_name("lipcomputing/os-cli-centos7"))
         self.assertTrue(doia.is_repo_name("lipcomputing/os-cli-centos7:latest"))
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.GetURL.get_status_code')
     @patch('udocker.docker.GetURL.get')
-    def test_06__get_url(self, mock_get, mock_getstatus, mock_gupycurl):
+    def test_06__get_url(self, mock_get, mock_getstatus, mock_geturllib):
         """Test06 DockerIoAPI()._get_url()."""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         args = ["http://some1.org"]
         kwargs = list()
@@ -132,16 +132,16 @@ class DockerIoAPITestCase(TestCase):
         status = doia._get_url(args, kwargs)
         self.assertEqual(status, (hdr, buff))
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
     @patch('udocker.docker.GetURL.get_status_code')
     @patch('udocker.docker.FileUtil.size')
     @patch('udocker.docker.GetURL.get_content_length')
     @patch('udocker.docker.ChkSUM.hash')
     def test_07__get_file(self, mock_hash, mock_getlength,
-                          mock_fusize, mock_status, mock_geturl, mock_gupycurl):
+                          mock_fusize, mock_status, mock_geturl, mock_geturllib):
         """Test07 DockerIoAPI()._get_file()."""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         cks = "af98ca7807fd3859c5bd876004fa7e960cecebddb342de1bc7f3b0e6f7dab415"
         url = "http://some1.org/file1"
@@ -189,21 +189,21 @@ class DockerIoAPITestCase(TestCase):
         status = doia._get_file(url, fname, cache)
         self.assertTrue(status)
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_08__split_fields(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_08__split_fields(self, mock_geturllib):
         """Test08 DockerIoAPI()._split_fields()."""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         buff = 'k1="v1",k2="v2"'
         doia = DockerIoAPI(self.local)
         status = doia._split_fields(buff)
         self.assertEqual(status, {"k1": "v1", "k2": "v2"})
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_09_is_v1(self, mock_geturl, mock_gupycurl):
+    def test_09_is_v1(self, mock_geturl, mock_geturllib):
         """Test09 DockerIoAPI().is_v1()."""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         hdr = type('test', (object,), {})()
         hdr.data = {"content-length": 10,
@@ -225,11 +225,11 @@ class DockerIoAPITestCase(TestCase):
         status = doia.is_v1()
         self.assertFalse(status)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_10_has_search_v1(self, mock_geturl, mock_gupycurl):
+    def test_10_has_search_v1(self, mock_geturl, mock_geturllib):
         """Test10 DockerIoAPI().has_search_v1()."""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         url = "http://some1.org/file1"
         hdr = type('test', (object,), {})()
@@ -252,12 +252,12 @@ class DockerIoAPITestCase(TestCase):
         status = doia.has_search_v1(url)
         self.assertFalse(status)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.json.loads')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_11_get_v1_repo(self, mock_geturl, mock_jload, mock_gupycurl):
+    def test_11_get_v1_repo(self, mock_geturl, mock_jload, mock_geturllib):
         """Test11 DockerIoAPI().get_v1_repo"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imagerepo = "REPO"
         hdr = type('test', (object,), {})()
@@ -270,10 +270,10 @@ class DockerIoAPITestCase(TestCase):
         status = doia.get_v1_repo(imagerepo)
         self.assertEqual(status, ({"x-docker-token": "12345"}, {"k1": "v1"}))
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_12__get_v1_auth(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_12__get_v1_auth(self, mock_geturllib):
         """Test12 DockerIoAPI()._get_v1_auth"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         doia = DockerIoAPI(self.local)
         doia.v1_auth_header = "Not Empty"
@@ -287,14 +287,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia._get_v1_auth(www_authenticate)
         self.assertEqual(out, "Not Empty")
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.utils.curl.CurlHeader')
     @patch.object(DockerIoAPI, '_get_url')
     def test_13_get_v1_image_tags(self, mock_dgu, mock_hdr, mock_msg,
-                                  mock_gupycurl):
+                                  mock_geturllib):
         """Test13 DockerIoAPI().get_v1_image_tags"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgu.return_value = (mock_hdr, [])
@@ -304,14 +304,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v1_image_tags(endpoint, imagerepo)
         self.assertIsInstance(out, list)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.utils.curl.CurlHeader')
     @patch.object(DockerIoAPI, '_get_url')
     def test_14_get_v1_image_tag(self, mock_dgu, mock_hdr, mock_msg,
-                                 mock_gupycurl):
+                                 mock_geturllib):
         """Test14 DockerIoAPI().get_v1_image_tag"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgu.return_value = (mock_hdr, [])
@@ -322,14 +322,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v1_image_tag(endpoint, imagerepo, tag)
         self.assertIsInstance(out, tuple)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.utils.curl.CurlHeader')
     @patch.object(DockerIoAPI, '_get_url')
     def test_15_get_v1_image_ancestry(self, mock_dgu, mock_hdr, mock_msg,
-                                      mock_gupycurl):
+                                      mock_geturllib):
         """Test15 DockerIoAPI().get_v1_image_ancestry"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgu.return_value = (mock_hdr, [])
@@ -339,12 +339,12 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v1_image_ancestry(endpoint, image_id)
         self.assertIsInstance(out, tuple)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch.object(DockerIoAPI, '_get_file')
-    def test_16_get_v1_image_json(self, mock_dgf, mock_msg, mock_gupycurl):
+    def test_16_get_v1_image_json(self, mock_dgf, mock_msg, mock_geturllib):
         """Test16 DockerIoAPI().get_v1_image_json"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgf.return_value = True
@@ -359,12 +359,12 @@ class DockerIoAPITestCase(TestCase):
         status = doia.get_v1_image_json(endpoint, layer_id)
         self.assertFalse(status)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch.object(DockerIoAPI, '_get_file')
-    def test_17_get_v1_image_layer(self, mock_dgf, mock_msg, mock_gupycurl):
+    def test_17_get_v1_image_layer(self, mock_dgf, mock_msg, mock_geturllib):
         """Test17 DockerIoAPI().get_v1_image_layer"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgf.return_value = True
@@ -379,12 +379,12 @@ class DockerIoAPITestCase(TestCase):
         status = doia.get_v1_image_layer(endpoint, layer_id)
         self.assertFalse(status)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch.object(DockerIoAPI, '_get_file')
-    def test_18_get_v1_layers_all(self, mock_dgf, mock_msg, mock_gupycurl):
+    def test_18_get_v1_layers_all(self, mock_dgf, mock_msg, mock_geturllib):
         """Test18 DockerIoAPI().get_v1_layers_all"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_dgf.return_value = True
@@ -399,14 +399,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v1_layers_all(endpoint, layer_list)
         self.assertEqual(out, ['b.json', 'b.layer', 'a.json', 'a.layer'])
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
     @patch('udocker.utils.curl.CurlHeader')
     @patch('udocker.docker.json.loads')
     def test_19__get_v2_auth(self, mock_jloads, mock_hdr, mock_dgu,
-                             mock_gupycurl):
+                             mock_geturllib):
         """Test19 DockerIoAPI()._get_v2_auth"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         fakedata = strio('token'.encode('utf-8'))
         www_authenticate = "Other Stuff"
@@ -432,10 +432,10 @@ class DockerIoAPITestCase(TestCase):
         out = doia._get_v2_auth(www_authenticate, False)
         self.assertEqual(out, "Authorization: Basic %s" % doia.v2_auth_token)
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_20_get_v2_login_token(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_20_get_v2_login_token(self, mock_geturllib):
         """Test20 DockerIoAPI().get_v2_login_token"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         doia = DockerIoAPI(self.local)
         out = doia.get_v2_login_token("username", "password")
@@ -445,21 +445,21 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2_login_token("", "")
         self.assertEqual(out, "")
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_21_set_v2_login_token(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_21_set_v2_login_token(self, mock_geturllib):
         """Test21 DockerIoAPI().set_v2_login_token"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         doia = DockerIoAPI(self.local)
         doia.set_v2_login_token("BIG-FAT-TOKEN")
         self.assertEqual(doia.v2_auth_token, "BIG-FAT-TOKEN")
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.utils.curl.CurlHeader')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_22_is_v2(self, mock_dgu, mock_hdr, mock_gupycurl):
+    def test_22_is_v2(self, mock_dgu, mock_hdr, mock_geturllib):
         """Test22 DockerIoAPI().is_v2"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_dgu.return_value = (mock_hdr, [])
         doia = DockerIoAPI(self.local)
@@ -478,11 +478,11 @@ class DockerIoAPITestCase(TestCase):
         out = doia.is_v2()
         self.assertTrue(out)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_23_has_search_v2(self, mock_dgu, mock_gupycurl):
+    def test_23_has_search_v2(self, mock_dgu, mock_geturllib):
         """Test23 DockerIoAPI().has_search_v2"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         hdr = type('test', (object,), {})()
         hdr.data = {"content-length": 10,
@@ -506,12 +506,12 @@ class DockerIoAPITestCase(TestCase):
         out = doia.has_search_v2()
         self.assertTrue(out)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.json.loads')
     @patch.object(DockerIoAPI, '_get_url')
-    def test_24_get_v2_image_tags(self, mock_dgu, mock_jload, mock_gupycurl):
+    def test_24_get_v2_image_tags(self, mock_dgu, mock_jload, mock_geturllib):
         """Test24 DockerIoAPI().get_v2_image_tags"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imgrepo = "img1"
         hdr = type('test', (object,), {})()
@@ -539,14 +539,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2_image_tags(imgrepo)
         self.assertEqual(out, ["tag1", "tag2"])
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.utils.curl.CurlHeader')
     @patch.object(DockerIoAPI, '_get_url')
     def test_25_get_v2_image_manifest(self, mock_dgu, mock_hdr, mock_msg,
-                                      mock_gupycurl):
+                                      mock_geturllib):
         """Test25 DockerIoAPI().get_v2_image_manifest"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         imagerepo = "REPO"
@@ -557,12 +557,12 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2_image_manifest(imagerepo, tag)
         self.assertIsInstance(out, tuple)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch.object(DockerIoAPI, '_get_file')
-    def test_26_get_v2_image_layer(self, mock_dgf, mock_msg, mock_gupycurl):
+    def test_26_get_v2_image_layer(self, mock_dgf, mock_msg, mock_geturllib):
         """Test26 DockerIoAPI().get_v2_image_layer"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         imagerepo = "REPO"
@@ -580,12 +580,12 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2_image_layer(imagerepo, layer_id)
         self.assertFalse(out)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch.object(DockerIoAPI, 'get_v2_image_layer')
-    def test_27_get_v2_layers_all(self, mock_v2il, mock_msg, mock_gupycurl):
+    def test_27_get_v2_layers_all(self, mock_v2il, mock_msg, mock_geturllib):
         """Test27 DockerIoAPI().get_v2_layers_all"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_msg.level = 0
         mock_v2il.return_value = False
@@ -603,16 +603,16 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2_layers_all(imagerepo, fslayers)
         self.assertEqual(out, ['foolayername'])
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.docker.GetURL.get_status_code')
     @patch.object(DockerIoAPI, 'get_v2_image_manifest')
     @patch.object(DockerIoAPI, 'get_v2_layers_all')
     @patch.object(DockerIoAPI, '_get_url')
     def test_28_get_v2(self, mock_dgu, mock_dgv2, mock_manif,
-                       mock_getstatus, mock_msg, mock_gupycurl):
+                       mock_getstatus, mock_msg, mock_geturllib):
         """Test28 DockerIoAPI().get_v2"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imgrepo = "img1"
         hdr = type('test', (object,), {})()
@@ -660,10 +660,10 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v2(imgrepo, tag)
         self.assertEqual(out, ["foolayername"])
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_29__get_v1_id_from_tags(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_29__get_v1_id_from_tags(self, mock_geturllib):
         """Test29 DockerIoAPI()._get_v1_id_from_tags"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         tobj = {"tag1": "t1"}
         tag = "tag1"
@@ -677,10 +677,10 @@ class DockerIoAPITestCase(TestCase):
         out = doia._get_v1_id_from_tags(tobj, tag)
         self.assertEqual(out, "l1")
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_30__get_v1_id_from_images(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_30__get_v1_id_from_images(self, mock_geturllib):
         """Test30 DockerIoAPI()._get_v1_id_from_images"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imgarr = list()
         shortid = ""
@@ -694,7 +694,7 @@ class DockerIoAPITestCase(TestCase):
         out = doia._get_v1_id_from_images(imgarr, shortid)
         self.assertEqual(out, "1234567890")
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch('udocker.docker.Msg')
     @patch('udocker.docker.GetURL.get_status_code')
     @patch.object(DockerIoAPI, 'get_v1_layers_all')
@@ -705,9 +705,9 @@ class DockerIoAPITestCase(TestCase):
     @patch.object(DockerIoAPI, 'get_v1_repo')
     def test_31_get_v1(self, mock_dgv1repo, mock_v1imgtag,
                        mock_v1idtag, mock_v1idimg, mock_v1ances,
-                       mock_v1layer, mock_status, mock_msg, mock_gupycurl):
+                       mock_v1layer, mock_status, mock_msg, mock_geturllib):
         """Test31 DockerIoAPI().get_v1"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imgarr = [{"id": "1234567890"}]
         imagerepo = "REPO"
@@ -780,25 +780,25 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_v1(imagerepo, tag)
         self.assertEqual(out, ["file1"])
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_32__parse_imagerepo(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_32__parse_imagerepo(self, mock_geturllib):
         """Test32 DockerIoAPI()._parse_imagerepo"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imagerepo = "https://hub.docker.com/_/mysql"
         doia = DockerIoAPI(self.local)
         out = doia._parse_imagerepo(imagerepo)
         self.assertEqual(out, (imagerepo, "https://hub.docker.com/_/mysql"))
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, 'get_v1')
     @patch.object(DockerIoAPI, 'get_v2')
     @patch.object(DockerIoAPI, 'is_v2')
     @patch.object(DockerIoAPI, '_parse_imagerepo')
     def test_33_get(self, mock_parse, mock_isv2, mock_getv2, mock_getv1,
-                    mock_gupycurl):
+                    mock_geturllib):
         """Test33 DockerIoAPI().get"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imagerepo = "REPO"
         tag = "TAG"
@@ -822,14 +822,14 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get(imagerepo, tag)
         self.assertEqual(out, ["a", "b"])
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, 'get_v1_image_tags')
     @patch.object(DockerIoAPI, 'get_v2_image_tags')
     @patch.object(DockerIoAPI, 'is_v2')
     def test_34_get_tags(self, mock_isv2, mock_getv2, mock_getv1,
-                         mock_gupycurl):
+                         mock_geturllib):
         """Test34 DockerIoAPI().get_tags"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         imagerepo = "REPO"
         mock_isv2.return_value = False
@@ -844,10 +844,10 @@ class DockerIoAPITestCase(TestCase):
         out = doia.get_tags(imagerepo)
         self.assertEqual(out, ["a", "b"])
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_35_search_init(self, mock_gupycurl):
+    @patch.object(GetURLurllib, 'is_available')
+    def test_35_search_init(self, mock_geturllib):
         """Test35 DockerIoAPI().search_init"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         doia = DockerIoAPI(self.local)
         doia.search_init("PAUSE")
@@ -855,13 +855,13 @@ class DockerIoAPITestCase(TestCase):
         self.assertEqual(doia.search_page, 0)
         self.assertEqual(doia.search_ended, False)
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
     @patch('udocker.docker.json.loads')
     def test_36_search_get_page_v1(self, mock_jload, mock_dgu,
-                                   mock_gupycurl):
+                                   mock_geturllib):
         """Test36 DockerIoAPI().set_index"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         hdr = type('test', (object,), {})()
         hdr_data = {"content-length": 10,
@@ -877,12 +877,12 @@ class DockerIoAPITestCase(TestCase):
         out = doia.search_get_page_v1("SOMETHING", url)
         self.assertEqual(out, {"page": 1, "num_pages": 1})
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, '_get_url')
     @patch('udocker.docker.json.loads')
-    def test_37_search_get_page_v2(self, mock_jload, mock_dgu, mock_gupycurl):
+    def test_37_search_get_page_v2(self, mock_jload, mock_dgu, mock_geturllib):
         """Test37 DockerIoAPI().search_get_page_v2"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         hdr = type('test', (object,), {})()
         hdr_data = {"content-length": 10,
@@ -898,15 +898,15 @@ class DockerIoAPITestCase(TestCase):
         out = doia.search_get_page_v2("SOMETHING", url)
         self.assertEqual(out, {"count": 1, "num_pages": 1})
 
-    @patch.object(GetURLpyCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
     @patch.object(DockerIoAPI, 'search_get_page_v1')
     @patch.object(DockerIoAPI, 'search_get_page_v2')
     @patch.object(DockerIoAPI, 'has_search_v1')
     @patch.object(DockerIoAPI, 'has_search_v2')
     def test_38_search_get_page(self, mock_searchv2, mock_searchv1,
-                                mock_getv2, mock_getv1, mock_gupycurl):
+                                mock_getv2, mock_getv1, mock_geturllib):
         """Test38 DockerIoAPI().search_get_page"""
-        mock_gupycurl.return_value = True
+        mock_geturllib.return_value = True
 
         mock_searchv2.return_value = True
         mock_searchv1.return_value = False

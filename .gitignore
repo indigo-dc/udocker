@@ -120,3 +120,20 @@ ENV/
 
 rm-udtmp.sh
 udocker/udocker
+
+# DSH project skills (local, not part of udocker)
+/.agents/
+
+# Local test workspaces and agent artifacts (not part of udocker)
+/.manual-test/
+/replica/
+/CONTINUITY.md
+/state.json
+
+# local project state
+/.agents/
+/tests/projects/
+/tests/bin/
+
+# generated build metadata
+/udocker/_buildinfo.py

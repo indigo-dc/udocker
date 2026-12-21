@@ -96,5 +96,54 @@ class CmdParserTestCase(TestCase):
     #     """Test07 CmdParser()._get_param()."""
 
 
+    def test_08_move_options_front(self):
+        """Test08 options written after the arguments are moved first"""
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "manifest", "annotate", "list:v1", "img:v1",
+                    "--arch=arm", "--os", "linux", "--amend"])
+        moved = cmdp.move_options_front({
+            "--arch": True, "--os": True, "--amend": False})
+        self.assertEqual(moved[:3], ["--arch=arm", "--os", "linux"])
+        self.assertIn("--amend", moved)
+        self.assertEqual(cmdp.get("--arch="), "arm")
+        self.assertEqual(cmdp.get("--os="), "linux")
+        self.assertTrue(cmdp.get("--amend"))
+        self.assertEqual(cmdp.get("P+"), ["list:v1", "img:v1"])
+        self.assertFalse(cmdp.missing_options())
+
+    def test_09_interspersed_options(self):
+        """Test09 docker options are read after positional arguments"""
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "stop", "mycont", "-t", "5"])
+        self.assertEqual(cmdp.get("-t="), "5")
+        self.assertEqual(cmdp.get("P1"), "mycont")
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "logs", "mycont", "-f", "--tail", "10"])
+        self.assertTrue(cmdp.get("-f"))
+        self.assertEqual(cmdp.get("--tail="), "10")
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "build", ".", "-t", "img:tag"])
+        self.assertEqual(cmdp.get("-t="), "img:tag")
+        self.assertEqual(cmdp.get("P1"), ".")
+
+    def test_10_container_commands_stop_at_the_image(self):
+        """Test10 run/create/exec keep the flags after the image for it"""
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "run", "myimage", "-v", "/x:/y"])
+        self.assertFalse(cmdp.get("-v="))
+        self.assertEqual(cmdp.get("P1"), "myimage")
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "container", "run", "myimage", "--rm"])
+        self.assertFalse(cmdp.get("--rm"))
+
+        cmdp = CmdParser()
+        cmdp.parse(["udocker", "exec", "mycont", "-i", "cmd"])
+        self.assertFalse(cmdp.get("-i"))
+        self.assertEqual(cmdp.get("P1"), "mycont")
+
+
 if __name__ == '__main__':
     main()

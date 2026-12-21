@@ -25,8 +25,14 @@ class UenvTestCase(TestCase):
         result = {'HOME': '/home/user'}
         self.assertEqual(Uenv(envt).env, result)
 
-    # def test_02__iter__(self):
-    #     """Test02 Uenv().__iter__"""
+    def test_02__iter__(self):
+        """Test02 Uenv().__iter__ keeps the iterator protocol"""
+        uenv = Uenv("HOME=/home/user")
+        uenv.append("LANG=en_US.UTF-8")
+        expected = {'HOME': '/home/user', 'LANG': 'en_US.UTF-8'}
+        self.assertEqual({key: val for (key, val) in uenv}, expected)
+        iterator = iter(uenv)
+        self.assertIs(iter(iterator), iterator)
 
     def test_03__len__(self):
         """Test03 Uenv().__len__"""

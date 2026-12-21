@@ -7,17 +7,17 @@ udocker unit tests: GetURL
 
 from unittest import TestCase, main
 from unittest.mock import patch
-from udocker.utils.curl import GetURL
-from udocker.utils.curl import GetURLpyCurl
-from udocker.utils.curl import GetURLexeCurl
 from udocker.config import Config
+from udocker.utils.curl import GetURL
+from udocker.utils.curl import GetURLurllib
+from udocker.utils.curl import GetURLexeCurl
 import collections
 
 collections.Callable = collections.abc.Callable
 
 
 class GetURLTestCase(TestCase):
-    """Test GetURL() perform http operations portably."""
+    """Test GetURL() selects and delegates the HTTP backend."""
 
     def setUp(self):
         Config().getconf()
@@ -27,62 +27,83 @@ class GetURLTestCase(TestCase):
         Config().conf['http_agent'] = ""
         Config().conf['http_proxy'] = ""
         Config().conf['http_insecure'] = 0
-        Config().conf['use_curl_exec'] = ""
         Config().conf['use_curl_executable'] = ""
 
     def tearDown(self):
         pass
 
     def _get(self, *args, **kwargs):
-        """Mock for pycurl.get."""
+        """Mock backend get()."""
         return args[0]
 
-    @patch.object(GetURLexeCurl, '_select_implementation')
-    @patch.object(GetURLexeCurl, 'is_available')
-    @patch.object(GetURLpyCurl, 'is_available')
     @patch('udocker.utils.curl.Msg')
-    def test_01_init(self, mock_msg, mock_gupycurl,
-                     mock_guexecurl, mock_select):
-        """Test01 GetURL() constructor."""
-        mock_gupycurl.return_value = False
-        mock_guexecurl.return_value = True
+    def test_01_init_urllib(self, mock_msg):
+        """Test01 GetURL() uses the standard library by default."""
         mock_msg.level = 0
         geturl = GetURL()
-        mock_select.assert_called()
+        self.assertIsInstance(geturl._geturl, GetURLurllib)
+        self.assertTrue(geturl.cache_support)
         self.assertEqual(geturl.ctimeout, Config().conf['ctimeout'])
         self.assertEqual(geturl.insecure, Config().conf['http_insecure'])
-        self.assertFalse(geturl.cache_support)
 
     @patch('udocker.utils.curl.Msg')
     @patch.object(GetURLexeCurl, 'is_available')
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_02__select_implementation(self, mock_gupycurl,
-                                       mock_guexecurl, mock_msg):
-        """Test02 GetURL()._select_implementation()."""
-        mock_gupycurl.return_value = True
+    def test_02_force_curl_executable(self, mock_exe, mock_msg):
+        """Test02 UDOCKER_USE_CURL_EXECUTABLE selects the curl cli."""
         mock_msg.level = 0
+        mock_exe.return_value = True
+        Config().conf['use_curl_executable'] = "curl"
         geturl = GetURL()
-        geturl._select_implementation()
+        self.assertIsInstance(geturl._geturl, GetURLexeCurl)
         self.assertTrue(geturl.cache_support)
-        self.assertTrue(mock_gupycurl.called)
 
-        mock_gupycurl.return_value = False
+        mock_exe.return_value = False
+        with self.assertRaises(NameError):
+            GetURL()
+
+    @patch('udocker.utils.curl.Msg')
+    @patch.object(GetURLexeCurl, 'is_available')
+    def test_03_socks_proxy_uses_curl(self, mock_exe, mock_msg):
+        """Test03 SOCKS proxies fall back to the curl cli."""
+        mock_msg.level = 0
+        mock_exe.return_value = True
+        Config().conf['http_proxy'] = "socks5://user:pass@127.0.0.1:1080"
         geturl = GetURL()
-        geturl._select_implementation()
-        self.assertFalse(geturl.cache_support)
+        self.assertIsInstance(geturl._geturl, GetURLexeCurl)
+        self.assertTrue(geturl.cache_support)
 
-        mock_gupycurl.return_value = False
-        mock_guexecurl.return_value = False
-        with self.assertRaises(NameError) as nameerr:
-            geturl = GetURL()
-            geturl._select_implementation()
-            self.assertEqual(nameerr.exception.code, 1)
+        mock_exe.return_value = False
+        with self.assertRaises(NameError):
+            GetURL()
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_03_get_content_length(self, mock_gupycurl):
-        """Test03 GetURL().get_content_length()."""
-        mock_gupycurl.return_value = True
+    @patch('udocker.utils.curl.Msg')
+    @patch.object(GetURLexeCurl, 'is_available')
+    @patch('udocker.utils.curl.urllib.request.getproxies')
+    def test_04_socks_proxy_from_env(self, mock_proxies, mock_exe, mock_msg):
+        """Test04 a SOCKS proxy in the environment uses the curl cli."""
+        mock_msg.level = 0
+        mock_exe.return_value = True
+        mock_proxies.return_value = {"https": "socks5://127.0.0.1:1080"}
+        geturl = GetURL()
+        self.assertIsInstance(geturl._geturl, GetURLexeCurl)
 
+    @patch('udocker.utils.curl.Msg')
+    @patch.object(GetURLexeCurl, 'is_available')
+    @patch.object(GetURLurllib, 'is_available')
+    def test_05_urllib_unavailable(self, mock_urllib, mock_exe, mock_msg):
+        """Test05 fall back to curl when urllib is unavailable."""
+        mock_msg.level = 0
+        mock_urllib.return_value = False
+        mock_exe.return_value = True
+        geturl = GetURL()
+        self.assertIsInstance(geturl._geturl, GetURLexeCurl)
+
+        mock_exe.return_value = False
+        with self.assertRaises(NameError):
+            GetURL()
+
+    def test_06_get_content_length(self):
+        """Test06 GetURL().get_content_length()."""
         hdr = type('test', (object,), {})()
         hdr.data = {"content-length": 10, }
         geturl = GetURL()
@@ -93,30 +114,27 @@ class GetURLTestCase(TestCase):
         geturl = GetURL()
         self.assertEqual(geturl.get_content_length(hdr), -1)
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_04_set_insecure(self, mock_gupycurl):
-        """Test04 GetURL().set_insecure()."""
-        mock_gupycurl.return_value = True
+    def test_07_set_insecure(self):
+        """Test07 GetURL().set_insecure()."""
         geturl = GetURL()
         geturl.set_insecure()
         self.assertEqual(geturl.insecure, True)
+        self.assertEqual(geturl._geturl.insecure, True)
 
         geturl = GetURL()
         geturl.set_insecure(False)
         self.assertEqual(geturl.insecure, False)
+        self.assertEqual(geturl._geturl.insecure, False)
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_05_set_proxy(self, mock_gupycurl):
-        """Test05 GetURL().set_proxy()."""
-        mock_gupycurl.return_value = True
+    def test_08_set_proxy(self):
+        """Test08 GetURL().set_proxy()."""
         geturl = GetURL()
         geturl.set_proxy("http://host")
         self.assertEqual(geturl.http_proxy, "http://host")
+        self.assertEqual(geturl._geturl.http_proxy, "http://host")
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_06_get(self, mock_gupycurl):
-        """Test06 GetURL().get()."""
-        mock_gupycurl.return_value = True
+    def test_09_get(self):
+        """Test09 GetURL().get()."""
         geturl = GetURL()
         self.assertRaises(TypeError, geturl.get)
 
@@ -125,10 +143,8 @@ class GetURLTestCase(TestCase):
         geturl._geturl.get = self._get
         self.assertEqual(geturl.get("http://host"), "http://host")
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_07_post(self, mock_gupycurl):
-        """Test07 GetURL().post()."""
-        mock_gupycurl.return_value = True
+    def test_10_post(self):
+        """Test10 GetURL().post()."""
         geturl = GetURL()
         self.assertRaises(TypeError, geturl.post)
         self.assertRaises(TypeError, geturl.post, "http://host")
@@ -139,24 +155,14 @@ class GetURLTestCase(TestCase):
         status = geturl.post("http://host", {"DATA": 1, })
         self.assertEqual(status, "http://host")
 
-    @patch.object(GetURLpyCurl, 'is_available')
-    def test_08_get_status_code(self, mock_gupycurl):
-        """Test08 GetURL().get_status_code()."""
-        mock_gupycurl.return_value = True
-        sline = "HTTP-Version 400 Reason-Phrase"
+    def test_11_get_status_code(self):
+        """Test11 GetURL().get_status_code()."""
         geturl = GetURL()
-        status = geturl.get_status_code(sline)
-        self.assertEqual(status, 400)
-
-        sline = "HTTP-Version Reason-Phrase"
-        geturl = GetURL()
-        status = geturl.get_status_code(sline)
-        self.assertEqual(status, 400)
-
-        sline = ""
-        geturl = GetURL()
-        status = geturl.get_status_code(sline)
-        self.assertEqual(status, 404)
+        self.assertEqual(geturl.get_status_code(
+            "HTTP-Version 400 Reason-Phrase"), 400)
+        self.assertEqual(geturl.get_status_code(
+            "HTTP-Version Reason-Phrase"), 400)
+        self.assertEqual(geturl.get_status_code(""), 404)
 
 
 if __name__ == '__main__':
