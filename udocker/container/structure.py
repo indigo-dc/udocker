@@ -270,10 +270,10 @@ class ContainerStructure(object):
             return False
         status = True
         gid = str(HostInfo.gid)
-        optional_flags = ["--wildcards", "--delay-directory-restore", ]
-        for option in optional_flags:
-            if not HostInfo().cmd_has_option("tar", option):
-                optional_flags.remove(option)
+        optional_flags = [
+            option for option in ("--wildcards", "--delay-directory-restore")
+            if HostInfo().cmd_has_option("tar", option)
+        ]
         for tarf in tarfiles:
             if tarf != '-':
                 self._apply_whiteouts(tarf, destdir)
